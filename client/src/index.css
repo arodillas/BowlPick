@@ -229,6 +229,32 @@ body {
   50% { transform: translateY(-3px); }
 }
 
+@keyframes trayPop {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.9);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes slipConfirmLift {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(1.16);
+  }
+}
+
 .animate-bowl-shake {
   animation: bowlShake 0.36s steps(4) both;
 }
@@ -262,6 +288,14 @@ body {
   animation: rustleFlash 0.32s steps(2) both;
 }
 
+.animate-tray-pop {
+  animation: trayPop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slip-confirm {
+  animation: slipConfirmLift 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-bowl-shake,
   .animate-bowl-bob,
@@ -269,6 +303,8 @@ body {
   .animate-slip-drop,
   .animate-slip-land,
   .animate-rustle-flash,
+  .animate-tray-pop,
+  .animate-slip-confirm,
   .pixel-dots::after {
     animation: none !important;
   }
