@@ -2,6 +2,7 @@ import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto
 import {
   MAX_PARTICIPANTS_PER_ROOM,
   MAX_ROOMS,
+  MAX_TOTAL_SLIPS_PER_ROOM,
   MIX_COOLDOWN_MS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
@@ -98,6 +99,8 @@ export class RoomService {
       hasLeft: false,
       socketId,
       slips: [],
+      lastSlipSubmittedText: null,
+      lastSlipSubmittedAt: 0,
       drawnSlip: null,
       hasConfirmedDone: false,
     };
@@ -180,6 +183,8 @@ export class RoomService {
       hasLeft: false,
       socketId,
       slips: [],
+      lastSlipSubmittedText: null,
+      lastSlipSubmittedAt: 0,
       drawnSlip: null,
       hasConfirmedDone: false,
     };
@@ -260,51 +265,94 @@ export class RoomService {
     }
 
     const participant = this.requireAuthenticatedParticipant(room, playerToken, expectedPlayerId);
-    const check = validateSlips(slipsInput, room.settings.slipsPerPerson);
+    const check = validateSlips(slipsInput, room.settings.slipLimitMode);
     if (!check.valid) {
       throw new DomainError(check.error!);
     }
 
-    const isDuplicate =
-      participant.slips.length === check.values.length &&
-      participant.slips.every((slip, idx) => slip.text === check.values[idx]);
+    const currentTotal = Array.from(room.participants.values()).reduce(
+      (sum, p) => sum + p.slips.length,
+      0
+    );
+    const now = Date.now();
 
-    if (isDuplicate) {
-      const totalSlipsInBowl = Array.from(room.participants.values()).reduce(
-        (sum, p) => sum + p.slips.length,
-        0
-      );
+    if (room.settings.slipLimitMode === 'one_each') {
+      if (participant.slips.length >= 1) {
+        if (check.values[0] === participant.slips[0].text) {
+          return {
+            room,
+            playerId: participant.id,
+            playerName: participant.displayName,
+            addedCount: 0,
+            totalSlipsInBowl: currentTotal,
+            isDuplicate: true,
+          };
+        }
+        throw new DomainError('This room allows only 1 paper slip per player.');
+      }
+      if (currentTotal + 1 > MAX_TOTAL_SLIPS_PER_ROOM) {
+        throw new DomainError('This bowl has reached its maximum safety capacity.');
+      }
+
+      participant.slips = [
+        {
+          id: randomUUID(),
+          authorId: participant.id,
+          text: check.values[0],
+        },
+      ];
+      participant.lastSlipSubmittedText = check.values[0];
+      participant.lastSlipSubmittedAt = now;
+      room.lastActivityAt = now;
+      this.repo.save(room);
+
+      return {
+        room,
+        playerId: participant.id,
+        playerName: participant.displayName,
+        addedCount: 1,
+        totalSlipsInBowl: currentTotal + 1,
+        isDuplicate: false,
+      };
+    }
+
+    // Unlimited mode: guard against accidental rapid double-drops of identical text
+    if (
+      check.values.length === 1 &&
+      participant.lastSlipSubmittedText === check.values[0] &&
+      now - participant.lastSlipSubmittedAt < 1500
+    ) {
       return {
         room,
         playerId: participant.id,
         playerName: participant.displayName,
         addedCount: 0,
-        totalSlipsInBowl,
+        totalSlipsInBowl: currentTotal,
         isDuplicate: true,
       };
     }
 
-    const addedCount = Math.max(0, check.values.length - participant.slips.length);
-    participant.slips = check.values.map((text) => ({
+    if (currentTotal + check.values.length > MAX_TOTAL_SLIPS_PER_ROOM) {
+      throw new DomainError('This bowl has reached its maximum safety capacity.');
+    }
+
+    const newSlips = check.values.map((text) => ({
       id: randomUUID(),
       authorId: participant.id,
       text,
     }));
-
-    room.lastActivityAt = Date.now();
+    participant.slips.push(...newSlips);
+    participant.lastSlipSubmittedText = check.values[check.values.length - 1];
+    participant.lastSlipSubmittedAt = now;
+    room.lastActivityAt = now;
     this.repo.save(room);
-
-    const totalSlipsInBowl = Array.from(room.participants.values()).reduce(
-      (sum, p) => sum + p.slips.length,
-      0
-    );
 
     return {
       room,
       playerId: participant.id,
       playerName: participant.displayName,
-      addedCount,
-      totalSlipsInBowl,
+      addedCount: newSlips.length,
+      totalSlipsInBowl: currentTotal + newSlips.length,
       isDuplicate: false,
     };
   }
@@ -427,7 +475,7 @@ export class RoomService {
     room.lastMixedAt = 0;
     room.turnShakeCount = 0;
 
-    if (!room.settings.allowSelfDraw && room.settings.slipsPerPerson === 1) {
+    if (!room.settings.allowSelfDraw && room.settings.slipLimitMode === 'one_each') {
       room.derangementAssignments = assignWithoutSelfDraw(eligibleIds, allSlips);
       room.bowlPool = [];
     } else {
@@ -462,7 +510,7 @@ export class RoomService {
       throw new DomainError('Slow down! Wait a moment before shaking again.');
     }
 
-    if (!room.settings.allowSelfDraw && room.settings.slipsPerPerson === 1) {
+    if (!room.settings.allowSelfDraw && room.settings.slipLimitMode === 'one_each') {
       const undrawnIds: string[] = [];
       const undrawnSlips: PaperSlip[] = [];
       for (const pid of room.turnOrder) {
@@ -551,9 +599,22 @@ export class RoomService {
     }
 
     let drawn: PaperSlip | undefined;
-    if (!room.settings.allowSelfDraw && room.settings.slipsPerPerson === 1) {
+    if (!room.settings.allowSelfDraw && room.settings.slipLimitMode === 'one_each') {
       drawn = room.derangementAssignments.get(picker.id);
       room.derangementAssignments.delete(picker.id);
+    } else if (!room.settings.allowSelfDraw && room.settings.slipLimitMode === 'unlimited') {
+      let validIndex = -1;
+      for (let i = room.bowlPool.length - 1; i >= 0; i--) {
+        if (room.bowlPool[i].authorId !== picker.id) {
+          validIndex = i;
+          break;
+        }
+      }
+      if (validIndex !== -1) {
+        drawn = room.bowlPool.splice(validIndex, 1)[0];
+      } else {
+        drawn = room.bowlPool.pop();
+      }
     } else {
       drawn = room.bowlPool.pop();
     }
@@ -697,6 +758,8 @@ export class RoomService {
         continue;
       }
       p.slips = [];
+      p.lastSlipSubmittedText = null;
+      p.lastSlipSubmittedAt = 0;
       p.drawnSlip = null;
       p.hasConfirmedDone = false;
     }
@@ -723,7 +786,7 @@ export class RoomService {
       isConnected: p.isConnected,
       hasLeft: p.hasLeft,
       slipsSubmittedCount: p.slips.length,
-      hasSubmittedAll: p.slips.length === room.settings.slipsPerPerson,
+      hasSubmittedAll: p.slips.length >= 1,
       hasDrawn: p.drawnSlip !== null,
     }));
 
@@ -735,7 +798,7 @@ export class RoomService {
     const remainingSlipsInBowl =
       room.status === 'OPEN'
         ? totalSlipsInBowl
-        : !room.settings.allowSelfDraw && room.settings.slipsPerPerson === 1
+        : !room.settings.allowSelfDraw && room.settings.slipLimitMode === 'one_each'
           ? room.derangementAssignments.size
           : room.bowlPool.length;
 
@@ -787,7 +850,7 @@ export class RoomService {
     allSlips: PaperSlip[];
   } {
     const eligibleParticipants = Array.from(room.participants.values()).filter(
-      (p) => p.slips.length === room.settings.slipsPerPerson
+      (p) => p.slips.length >= 1
     );
     const allSlips = eligibleParticipants.flatMap((p) => p.slips);
 

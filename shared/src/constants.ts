@@ -4,8 +4,7 @@ export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Exclude
 export const MAX_DISPLAY_NAME_LENGTH = 24;
 export const MAX_ROOM_TITLE_LENGTH = 60;
 export const MAX_SLIP_TEXT_LENGTH = 200;
-export const MIN_SLIPS_PER_PERSON = 1;
-export const MAX_SLIPS_PER_PERSON = 5;
+export const MAX_TOTAL_SLIPS_PER_ROOM = 500;
 
 export const MAX_ROOMS = 200;
 export const MAX_PARTICIPANTS_PER_ROOM = 50;

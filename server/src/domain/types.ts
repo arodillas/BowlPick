@@ -15,6 +15,8 @@ export interface Participant {
   hasLeft: boolean;
   socketId: string | null;
   slips: PaperSlip[];
+  lastSlipSubmittedText: string | null;
+  lastSlipSubmittedAt: number;
   drawnSlip: DrawnSlipInfo | null;
   hasConfirmedDone: boolean;
 }
@@ -30,10 +32,10 @@ export interface Room {
   turnStartedAt: number | null;
   lastMixedAt: number;
   turnShakeCount: number;
-  // When allowSelfDraw is false and slipsPerPerson === 1, we precompute a valid derangement
-  // mapping participantId -> PaperSlip, and re-permute remaining pairs on bowl shake.
+  // When allowSelfDraw is false and slipLimitMode === 'one_each', we precompute a valid
+  // derangement mapping participantId -> PaperSlip, and re-permute remaining pairs on bowl shake.
   derangementAssignments: Map<string, PaperSlip>;
-  // When allowSelfDraw is true or slipsPerPerson > 1, we use a shuffled pool stack.
+  // When allowSelfDraw is true or slipLimitMode === 'unlimited', we use a shuffled pool stack.
   bowlPool: PaperSlip[];
   createdAt: number;
   lastActivityAt: number;

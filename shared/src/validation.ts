@@ -1,15 +1,13 @@
 import {
   MAX_DISPLAY_NAME_LENGTH,
   MAX_ROOM_TITLE_LENGTH,
-  MAX_SLIPS_PER_PERSON,
   MAX_SLIP_TEXT_LENGTH,
   MAX_TURN_TIMEOUT_SECONDS,
-  MIN_SLIPS_PER_PERSON,
   MIN_TURN_TIMEOUT_SECONDS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
 } from './constants.js';
-import type { RoomSettings } from './types.js';
+import type { RoomSettings, SlipLimitMode } from './types.js';
 
 export function normalizeRoomCode(code: unknown): string {
   if (typeof code !== 'string') return '';
@@ -75,7 +73,7 @@ export function validateRoomSettings(settings: unknown): {
   const fallback: RoomSettings = {
     title: '',
     allowSelfDraw: false,
-    slipsPerPerson: MIN_SLIPS_PER_PERSON,
+    slipLimitMode: 'one_each',
     turnTimeoutSeconds: null,
   };
 
@@ -100,17 +98,12 @@ export function validateRoomSettings(settings: unknown): {
     };
   }
 
-  const slipsPerPerson = Math.floor(Number(record.slipsPerPerson));
-  if (
-    typeof record.slipsPerPerson === 'boolean' ||
-    !Number.isFinite(slipsPerPerson) ||
-    slipsPerPerson < MIN_SLIPS_PER_PERSON ||
-    slipsPerPerson > MAX_SLIPS_PER_PERSON
-  ) {
+  const slipLimitMode = record.slipLimitMode;
+  if (slipLimitMode !== 'one_each' && slipLimitMode !== 'unlimited') {
     return {
       valid: false,
       value: fallback,
-      error: `Slips per person must be between ${MIN_SLIPS_PER_PERSON} and ${MAX_SLIPS_PER_PERSON}.`,
+      error: 'Slip limit mode must be "one_each" or "unlimited".',
     };
   }
 
@@ -128,7 +121,7 @@ export function validateRoomSettings(settings: unknown): {
     value: {
       title,
       allowSelfDraw: Boolean(record.allowSelfDraw),
-      slipsPerPerson,
+      slipLimitMode,
       turnTimeoutSeconds: timerCheck.value,
     },
   };
@@ -136,13 +129,20 @@ export function validateRoomSettings(settings: unknown): {
 
 export function validateSlips(
   slips: unknown,
-  expectedCount: number
+  mode: SlipLimitMode
 ): { valid: boolean; values: string[]; error?: string } {
-  if (!Array.isArray(slips) || slips.length !== expectedCount) {
+  if (!Array.isArray(slips) || slips.length === 0) {
     return {
       valid: false,
       values: [],
-      error: `You must submit exactly ${expectedCount} slip${expectedCount === 1 ? '' : 's'}.`,
+      error: 'You must submit at least 1 paper slip.',
+    };
+  }
+  if (mode === 'one_each' && slips.length !== 1) {
+    return {
+      valid: false,
+      values: [],
+      error: 'This room allows only 1 paper slip per player.',
     };
   }
   const cleaned: string[] = [];

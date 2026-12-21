@@ -43,7 +43,7 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
       {
         title: 'Test Exchange',
         allowSelfDraw,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: 45,
       },
       'sock-alice'
@@ -139,7 +139,7 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
       {
         title: 'Kick Test',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: 45,
       },
       'sock-alice'
@@ -180,7 +180,7 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
       {
         title: 'No Timer Bowl',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: null,
       },
       'sock-alice'
@@ -211,7 +211,7 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
       {
         title: 'Leave Bowl',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: null,
       },
       'sock-alice'
@@ -270,7 +270,7 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
       {
         title: 'Rejoin Bowl',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: null,
       },
       'sock-alice-1'
@@ -305,7 +305,7 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
       {
         title: 'Immediate Drop Bowl',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: null,
       },
       'sock-alice'
@@ -342,6 +342,65 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
     expect(dupDrop.isDuplicate).toBe(true);
     expect(dupDrop.addedCount).toBe(0);
     expect(dupDrop.totalSlipsInBowl).toBe(1);
+
+    // Submitting a different second slip in one_each mode is rejected
+    expect(() =>
+      service.submitSlips(room.code, hostCreds.playerToken, ['Second Wish'], hostCreds.playerId)
+    ).toThrow(/only 1 paper slip/i);
+  });
+
+  it('allows more than 5 slips per player in unlimited mode with duplicate rapid-drop guard', () => {
+    const repo = new InMemoryRoomRepository();
+    const service = new RoomService(repo);
+
+    const { room, credentials: hostCreds } = service.createRoom(
+      'Alice',
+      {
+        title: 'Unlimited Slips Bowl',
+        allowSelfDraw: true,
+        slipLimitMode: 'unlimited',
+        turnTimeoutSeconds: null,
+      },
+      'sock-alice'
+    );
+    const { credentials: bobCreds } = service.joinRoom(room.code, 'Bob', 'sock-bob');
+
+    for (let i = 1; i <= 7; i++) {
+      const res = service.submitSlips(
+        room.code,
+        hostCreds.playerToken,
+        [`Alice Idea ${i}`],
+        hostCreds.playerId
+      );
+      expect(res.isDuplicate).toBe(false);
+      expect(res.addedCount).toBe(1);
+      expect(res.totalSlipsInBowl).toBe(i);
+    }
+
+    // Immediate identical resubmit is suppressed
+    const dup = service.submitSlips(
+      room.code,
+      hostCreds.playerToken,
+      ['Alice Idea 7'],
+      hostCreds.playerId
+    );
+    expect(dup.isDuplicate).toBe(true);
+    expect(dup.addedCount).toBe(0);
+    expect(dup.totalSlipsInBowl).toBe(7);
+
+    const bobView = service.getPublicRoomState(room, bobCreds.playerId);
+    expect(bobView.totalSlipsInBowl).toBe(7);
+    expect(bobView.participants.find((p) => p.id === hostCreds.playerId)?.slipsSubmittedCount).toBe(
+      7
+    );
+    expect(bobView.participants.find((p) => p.id === hostCreds.playerId)?.hasSubmittedAll).toBe(
+      true
+    );
+
+    // Can lock and draw cleanly
+    service.lockBowl(room.code, hostCreds.hostToken!);
+    expect(room.status).toBe('DRAWING');
+    expect(room.bowlPool.length).toBe(7);
   });
 });
 
@@ -355,7 +414,7 @@ describe('Security hardening (token auth, malformed payloads, rate limiter, caps
       {
         title: 'Auth Bowl',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: 45,
       },
       'sock-alice'
@@ -394,7 +453,7 @@ describe('Security hardening (token auth, malformed payloads, rate limiter, caps
       {
         title: 'Valid Bowl',
         allowSelfDraw: true,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: null,
       },
       'sock-1'
@@ -414,7 +473,7 @@ describe('Security hardening (token auth, malformed payloads, rate limiter, caps
       {
         title: 'Crowded Bowl',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: null,
       },
       'sock-0'
@@ -452,7 +511,7 @@ describe('TurnTimerManager & handleTurnTimeout enforcement', () => {
       {
         title: 'Timer Enforcement Bowl',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: 30,
       },
       'sock-alice'
@@ -523,7 +582,7 @@ describe('TurnTimerManager & handleTurnTimeout enforcement', () => {
       {
         title: 'Unlimited Bowl',
         allowSelfDraw: false,
-        slipsPerPerson: 1,
+        slipLimitMode: 'one_each',
         turnTimeoutSeconds: null,
       },
       'sock-alice'

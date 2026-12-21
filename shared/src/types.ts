@@ -1,9 +1,10 @@
 export type RoomStatus = 'OPEN' | 'DRAWING' | 'COMPLETED';
+export type SlipLimitMode = 'one_each' | 'unlimited';
 
 export interface RoomSettings {
   title: string;
   allowSelfDraw: boolean;
-  slipsPerPerson: number;
+  slipLimitMode: SlipLimitMode;
   turnTimeoutSeconds: number | null;
 }
 

@@ -102,7 +102,7 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
           settings: {
             title: '3-Tab Lobby',
             allowSelfDraw: false,
-            slipsPerPerson: 1,
+            slipLimitMode: 'one_each',
             turnTimeoutSeconds: 45,
           },
         },
@@ -146,7 +146,7 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
           settings: {
             title: 'Kick Lobby',
             allowSelfDraw: false,
-            slipsPerPerson: 1,
+            slipLimitMode: 'one_each',
             turnTimeoutSeconds: 45,
           },
         },
@@ -225,7 +225,7 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
           settings: {
             title: 'Drag Lobby',
             allowSelfDraw: false,
-            slipsPerPerson: 1,
+            slipLimitMode: 'one_each',
             turnTimeoutSeconds: 45,
           },
         },
@@ -334,7 +334,7 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
           settings: {
             title: 'QOL Lobby',
             allowSelfDraw: false,
-            slipsPerPerson: 1,
+            slipLimitMode: 'one_each',
             turnTimeoutSeconds: null,
           },
         },
@@ -407,7 +407,7 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
           settings: {
             title: 'Live Drop Lobby',
             allowSelfDraw: false,
-            slipsPerPerson: 1,
+            slipLimitMode: 'one_each',
             turnTimeoutSeconds: null,
           },
         },
@@ -477,5 +477,55 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
     });
     expect(drop2Res.ok).toBe(true);
     await aliceSeesBoth;
+  });
+
+  it('broadcasts live counts when a player drops more than 5 slips in unlimited mode', async () => {
+    const alice = await connectClient(url);
+    const bob = await connectClient(url);
+    clients.push(alice, bob);
+
+    const createRes = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      alice.emit(
+        'create_room',
+        {
+          hostName: 'Alice',
+          settings: {
+            title: 'Party Bowl',
+            allowSelfDraw: true,
+            slipLimitMode: 'unlimited',
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    const roomCode = createRes.data!.credentials.roomCode;
+    const aliceId = createRes.data!.credentials.playerId;
+    const aliceToken = createRes.data!.credentials.playerToken;
+
+    await new Promise<ActionResponse<JoinRoomResult>>((resolve) => {
+      bob.emit('join_room', { roomCode, displayName: 'Bob' }, resolve);
+    });
+
+    const bobSeesSix = waitForRoomState(
+      bob,
+      (s) =>
+        s.totalSlipsInBowl === 6 &&
+        s.participants.find((p) => p.id === aliceId)?.slipsSubmittedCount === 6
+    );
+
+    for (let i = 1; i <= 6; i++) {
+      const res = await new Promise<ActionResponse>((resolve) => {
+        alice.emit(
+          'submit_slips',
+          { roomCode, playerToken: aliceToken, slips: [`Slip #${i}`] },
+          resolve
+        );
+      });
+      expect(res.ok).toBe(true);
+    }
+
+    const bobState = await bobSeesSix;
+    expect(bobState.totalSlipsInBowl).toBe(6);
   });
 });

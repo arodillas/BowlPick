@@ -17,9 +17,7 @@ import {
   DEFAULT_TURN_TIMEOUT_SECONDS,
   MAX_DISPLAY_NAME_LENGTH,
   MAX_ROOM_TITLE_LENGTH,
-  MAX_SLIPS_PER_PERSON,
   MAX_SLIP_TEXT_LENGTH,
-  MIN_SLIPS_PER_PERSON,
   TURN_TIMER_OPTIONS,
   type BowlDragPayload,
   type BowlDraggedEvent,
@@ -28,6 +26,7 @@ import {
   type RoomSettings,
   type SessionCredentials,
   type SlipDroppedEvent,
+  type SlipLimitMode,
   type TurnTimeoutEvent,
 } from '@bowlpick/shared';
 import {
@@ -112,7 +111,7 @@ export function App() {
   const [settings, setSettings] = useState<RoomSettings>({
     title: '',
     allowSelfDraw: false,
-    slipsPerPerson: 1,
+    slipLimitMode: 'one_each',
     turnTimeoutSeconds: DEFAULT_TURN_TIMEOUT_SECONDS,
   });
 
@@ -121,7 +120,7 @@ export function App() {
   const [joinName, setJoinName] = useState('');
 
   // Slip submission & manual drag-to-bowl state
-  const [slipInputs, setSlipInputs] = useState<string[]>(['']);
+  const [slipText, setSlipText] = useState('');
   const [slipsSavedFlash, setSlipsSavedFlash] = useState(false);
   const [recentDropLabel, setRecentDropLabel] = useState<string | null>(null);
   const [draggingSlipPos, setDraggingSlipPos] = useState<{ x: number; y: number } | null>(null);
@@ -189,16 +188,12 @@ export function App() {
     setConfirmingLeave(false);
   }, [roomState?.activePickerId, roomState?.status]);
 
-  // Sync slip inputs when roomState loads or slipsPerPerson changes
+  // Clear slip input when a new round resets slips or room changes
   useEffect(() => {
-    if (!roomState) return;
-    const count = roomState.settings.slipsPerPerson;
-    if (roomState.me.mySlips.length === count) {
-      setSlipInputs(roomState.me.mySlips);
-    } else if (slipInputs.length !== count) {
-      setSlipInputs(Array.from({ length: count }, (_, i) => roomState.me.mySlips[i] ?? ''));
+    if (!roomState || (roomState.status === 'OPEN' && roomState.me.mySlips.length === 0)) {
+      setSlipText('');
     }
-  }, [roomState?.code, roomState?.settings.slipsPerPerson, roomState?.status]);
+  }, [roomState?.code, roomState?.status, roomState?.me.mySlips.length]);
 
   // Attempt automatic rejoin when visiting /room/:code with a saved session (tab or persistent localStorage)
   useEffect(() => {
@@ -591,37 +586,36 @@ export function App() {
     );
   };
 
-  const allSlipsNonEmpty = useMemo(
-    () =>
-      slipInputs.length > 0 && slipInputs.every((val) => val.trim().length > 0),
-    [slipInputs]
+  const isOneEachLocked = Boolean(
+    roomState &&
+      roomState.settings.slipLimitMode === 'one_each' &&
+      roomState.me.mySlips.length >= 1
   );
 
-  const hasUnsavedSlipChanges = useMemo(() => {
-    if (!roomState) return false;
-    if (roomState.me.mySlips.length !== slipInputs.length) return true;
-    return slipInputs.some((val, i) => val.trim() !== roomState.me.mySlips[i]);
-  }, [roomState, slipInputs]);
+  const canDropSlipNow = Boolean(
+    roomState &&
+      roomState.status === 'OPEN' &&
+      !isOneEachLocked &&
+      slipText.trim().length > 0 &&
+      !isBusy
+  );
 
   const submitSlipsNow = useCallback(() => {
     if (!roomState || !credentials || isSubmittingSlipsRef.current) return;
     if (roomState.status !== 'OPEN') return;
 
-    const trimmed = slipInputs.map((val) => val.trim());
-    if (trimmed.some((val) => val.length === 0)) {
-      setError('Please write your paper slip before dropping it into the bowl.');
-      return;
-    }
-
-    const unchanged =
-      roomState.me.mySlips.length === trimmed.length &&
-      roomState.me.mySlips.every((val, i) => val === trimmed[i]);
-    if (unchanged) {
+    if (roomState.settings.slipLimitMode === 'one_each' && roomState.me.mySlips.length >= 1) {
       showToast('Already in the bowl!');
       return;
     }
 
-    const isUpdate = roomState.me.mySlips.length === trimmed.length;
+    const trimmed = slipText.trim();
+    if (!trimmed) {
+      setError('Please write your paper slip before dropping it into the bowl.');
+      return;
+    }
+
+    const isUnlimited = roomState.settings.slipLimitMode === 'unlimited';
     setError(null);
     isSubmittingSlipsRef.current = true;
     setIsBusy(true);
@@ -630,21 +624,22 @@ export function App() {
       {
         roomCode: roomState.code,
         playerToken: credentials.playerToken,
-        slips: trimmed,
+        slips: [trimmed],
       },
       (res) => {
         isSubmittingSlipsRef.current = false;
         setIsBusy(false);
         if (!res.ok) {
-          setError(res.error ?? 'Could not save slips.');
+          setError(res.error ?? 'Could not save slip.');
           return;
         }
+        setSlipText('');
         setSlipsSavedFlash(true);
-        showToast(isUpdate ? 'Slip updated in bowl!' : 'Slip dropped in bowl!');
+        showToast(isUnlimited ? 'Slip dropped! Write another anytime.' : 'Slip dropped in bowl!');
         window.setTimeout(() => setSlipsSavedFlash(false), 1800);
       }
     );
-  }, [roomState, credentials, slipInputs, showToast]);
+  }, [roomState, credentials, slipText, showToast]);
 
   const handleSubmitSlips = (e: React.FormEvent) => {
     e.preventDefault();
@@ -665,7 +660,7 @@ export function App() {
   }, []);
 
   const handleSlipDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!allSlipsNonEmpty || !hasUnsavedSlipChanges || isBusy || isSubmittingSlipsRef.current) {
+    if (!canDropSlipNow || isSubmittingSlipsRef.current) {
       return;
     }
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -938,18 +933,21 @@ export function App() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block font-pixel-display text-[9px] text-[#5c4030] mb-1.5">
-                  SLIPS / PERSON
+                  SLIPS / PLAYER
                 </label>
-                <input
-                  type="number"
-                  min={MIN_SLIPS_PER_PERSON}
-                  max={MAX_SLIPS_PER_PERSON}
-                  value={settings.slipsPerPerson}
+                <select
+                  value={settings.slipLimitMode}
                   onChange={(e) =>
-                    setSettings({ ...settings, slipsPerPerson: Number(e.target.value) })
+                    setSettings({
+                      ...settings,
+                      slipLimitMode: e.target.value as SlipLimitMode,
+                    })
                   }
-                  className="pixel-input w-full px-3 py-2.5 text-sm min-h-[44px]"
-                />
+                  className="pixel-input w-full px-2.5 py-2.5 text-xs sm:text-sm min-h-[44px]"
+                >
+                  <option value="one_each">One each (1 slip)</option>
+                  <option value="unlimited">Multiple (Unlimited)</option>
+                </select>
               </div>
 
               <div>
@@ -1096,7 +1094,10 @@ export function App() {
                 <p className="text-[11px] sm:text-xs text-[#5c4030] mt-2">
                   You: <strong className="text-[#2b1d14]">{roomState.me.displayName}</strong>
                   {roomState.me.isHost && ' (Host)'} •{' '}
-                  {roomState.settings.allowSelfDraw ? 'Self-draw ON' : 'Self-draw OFF'} •{' '}
+                  {roomState.settings.slipLimitMode === 'one_each'
+                    ? 'One slip each'
+                    : 'Unlimited slips'}{' '}
+                  • {roomState.settings.allowSelfDraw ? 'Self-draw ON' : 'Self-draw OFF'} •{' '}
                   {roomState.settings.turnTimeoutSeconds === null
                     ? 'No Timer'
                     : `${roomState.settings.turnTimeoutSeconds}s timer`}
@@ -1170,11 +1171,20 @@ export function App() {
               <section className="pixel-card p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-pixel-display text-[10px] sm:text-xs text-[#2b1d14]">
-                    Drop Paper Slip{roomState.settings.slipsPerPerson > 1 ? 's' : ''}
+                    {roomState.settings.slipLimitMode === 'unlimited'
+                      ? 'Drop Paper Slips'
+                      : 'Drop Your Paper Slip'}
                   </h3>
-                  <span className="pixel-badge bg-[#f3e3c3] px-2 py-0.5 font-pixel-body text-[11px] font-bold text-[#2b1d14]">
-                    {roomState.totalSlipsInBowl} in bowl
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {roomState.settings.slipLimitMode === 'unlimited' && (
+                      <span className="pixel-badge bg-[#e2f2df] px-2 py-0.5 font-pixel-body text-[11px] font-bold text-[#2b5234]">
+                        You dropped: {roomState.me.mySlips.length}
+                      </span>
+                    )}
+                    <span className="pixel-badge bg-[#f3e3c3] px-2 py-0.5 font-pixel-body text-[11px] font-bold text-[#2b1d14]">
+                      {roomState.totalSlipsInBowl} in bowl
+                    </span>
+                  </div>
                 </div>
 
                 {/* Live Fishbowl visible during OPEN so dropped slips animate straight in */}
@@ -1198,74 +1208,68 @@ export function App() {
                   onDraw={handleDrawSlip}
                 />
 
-                {roomState.me.mySlips.length === roomState.settings.slipsPerPerson &&
-                  !hasUnsavedSlipChanges && (
-                    <div className="pixel-panel bg-[#e2f2df] border-[#386843] px-3 py-2 flex items-center gap-2 text-xs font-bold text-[#2b5234]">
-                      <Check className="w-4 h-4 shrink-0" />
-                      <span>
-                        In the bowl! You&apos;re ready — edit below if you want to change it before
-                        the host locks.
-                      </span>
-                    </div>
-                  )}
-
-                <form onSubmit={handleSubmitSlips} className="space-y-3">
-                  {slipInputs.map((val, idx) => (
-                    <div key={idx} className={slipsSavedFlash ? 'animate-slip-drop' : ''}>
+                {isOneEachLocked ? (
+                  <div className="pixel-panel bg-[#e2f2df] border-[#386843] px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold text-[#2b5234]">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>Slip dropped! You&apos;re ready — waiting for host to lock the bowl.</span>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmitSlips} className="space-y-3">
+                    <div className={slipsSavedFlash ? 'animate-slip-drop' : ''}>
                       <textarea
                         rows={2}
                         required
                         maxLength={MAX_SLIP_TEXT_LENGTH}
-                        value={val}
-                        onChange={(e) => {
-                          const next = [...slipInputs];
-                          next[idx] = e.target.value;
-                          setSlipInputs(next);
-                        }}
+                        value={slipText}
+                        onChange={(e) => setSlipText(e.target.value)}
                         onKeyDown={(e) => {
                           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                             e.preventDefault();
                             submitSlipsNow();
                           }
                         }}
-                        placeholder={`Secret slip #${idx + 1} (max ${MAX_SLIP_TEXT_LENGTH} chars — Ctrl+Enter to drop)...`}
+                        placeholder={
+                          roomState.settings.slipLimitMode === 'unlimited' &&
+                          roomState.me.mySlips.length > 0
+                            ? `Write another secret slip (max ${MAX_SLIP_TEXT_LENGTH} chars — Ctrl+Enter to drop)...`
+                            : `Write your secret slip (max ${MAX_SLIP_TEXT_LENGTH} chars — Ctrl+Enter to drop)...`
+                        }
                         className="pixel-input w-full px-3 py-2.5 font-pixel-slip text-xl leading-snug"
                       />
                     </div>
-                  ))}
 
-                  {/* Tactile drag-to-bowl handle */}
-                  {allSlipsNonEmpty && hasUnsavedSlipChanges && (
-                    <div
-                      style={{ touchAction: 'none' }}
-                      onPointerDown={handleSlipDragStart}
-                      onPointerMove={handleSlipDragMove}
-                      onPointerUp={handleSlipDragEnd}
-                      onPointerCancel={handleSlipDragCancel}
-                      className="pixel-panel bg-[#fffdf7] px-3 py-2 flex items-center justify-center gap-3 cursor-grab active:cursor-grabbing select-none"
-                      title="Drag this folded paper straight up into the fishbowl!"
-                    >
-                      <div className="scale-75 -my-2">
-                        <PixelPaperSlip paletteIndex={0} isHovered={isOverBowlDropZone} />
+                    {/* Tactile drag-to-bowl handle */}
+                    {canDropSlipNow && (
+                      <div
+                        style={{ touchAction: 'none' }}
+                        onPointerDown={handleSlipDragStart}
+                        onPointerMove={handleSlipDragMove}
+                        onPointerUp={handleSlipDragEnd}
+                        onPointerCancel={handleSlipDragCancel}
+                        className="pixel-panel bg-[#fffdf7] px-3 py-2 flex items-center justify-center gap-3 cursor-grab active:cursor-grabbing select-none"
+                        title="Drag this folded paper straight up into the fishbowl!"
+                      >
+                        <div className="scale-75 -my-2">
+                          <PixelPaperSlip paletteIndex={0} isHovered={isOverBowlDropZone} />
+                        </div>
+                        <span className="font-pixel-body text-[11px] font-bold text-[#5c4030]">
+                          Drag slip into bowl above
+                        </span>
                       </div>
-                      <span className="font-pixel-body text-[11px] font-bold text-[#5c4030]">
-                        Drag slip into bowl above
-                      </span>
-                    </div>
-                  )}
+                    )}
 
-                  <button
-                    type="submit"
-                    disabled={isBusy || !allSlipsNonEmpty || !hasUnsavedSlipChanges}
-                    className="pixel-btn w-full bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
-                  >
-                    {roomState.me.mySlips.length > 0
-                      ? hasUnsavedSlipChanges
-                        ? 'Update My Slip(s)'
-                        : 'Dropped In Bowl ✓'
-                      : 'Drop Into Bowl'}
-                  </button>
-                </form>
+                    <button
+                      type="submit"
+                      disabled={!canDropSlipNow}
+                      className="pixel-btn w-full bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
+                    >
+                      {roomState.settings.slipLimitMode === 'unlimited' &&
+                      roomState.me.mySlips.length > 0
+                        ? 'Drop Another Slip'
+                        : 'Drop Into Bowl'}
+                    </button>
+                  </form>
+                )}
               </section>
 
               {/* Host Lock & Timer Controls */}
@@ -1562,7 +1566,9 @@ export function App() {
                           {p.hasSubmittedAll ? (
                             <>
                               <Check className="w-3.5 h-3.5" />
-                              Ready
+                              {roomState.settings.slipLimitMode === 'unlimited'
+                                ? `${p.slipsSubmittedCount} ${p.slipsSubmittedCount === 1 ? 'slip' : 'slips'}`
+                                : 'Ready'}
                             </>
                           ) : (
                             'Writing...'

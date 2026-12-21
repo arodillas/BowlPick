@@ -182,7 +182,7 @@ export function registerSocketHandlers(
 
     socket.on('submit_slips', (payload, callback) => {
       try {
-        if (!checkLimit('submit_slips', 25, 60_000)) {
+        if (!checkLimit('submit_slips', 30, 60_000)) {
           throw new DomainError('Slow down! Too many slip updates.');
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
