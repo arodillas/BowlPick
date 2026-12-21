@@ -187,14 +187,26 @@ export function registerSocketHandlers(
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = payload.roomCode ?? socket.data.roomCode;
-        const room = roomService.submitSlips(
-          roomCode,
-          payload.playerToken,
-          payload.slips,
-          socket.data.playerId
-        );
+        const { room, playerId, playerName, addedCount, totalSlipsInBowl, isDuplicate } =
+          roomService.submitSlips(
+            roomCode,
+            payload.playerToken,
+            payload.slips,
+            socket.data.playerId
+          );
         safeCallback(callback, { ok: true });
-        broadcastRoomState(io, roomService, room);
+        if (!isDuplicate) {
+          broadcastRoomState(io, roomService, room);
+          if (addedCount > 0) {
+            io.to(room.code).emit('slip_dropped', {
+              playerId,
+              playerName,
+              addedCount,
+              totalSlipsInBowl,
+              timestamp: Date.now(),
+            });
+          }
+        }
       } catch (err) {
         safeCallback(callback, handleError(err));
       }

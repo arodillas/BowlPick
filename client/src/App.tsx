@@ -27,6 +27,7 @@ import {
   type PublicRoomState,
   type RoomSettings,
   type SessionCredentials,
+  type SlipDroppedEvent,
   type TurnTimeoutEvent,
 } from '@bowlpick/shared';
 import {
@@ -38,7 +39,7 @@ import {
   socket,
 } from './lib/socket';
 import { playPixelRustle } from './lib/sound';
-import { BowlVisual, type RemoteDragState } from './components/BowlVisual';
+import { BowlVisual, PixelPaperSlip, type RemoteDragState } from './components/BowlVisual';
 import { DrawnSlipCard } from './components/DrawnSlipCard';
 
 type Screen = 'landing' | 'create' | 'join' | 'room';
@@ -119,9 +120,16 @@ export function App() {
   const [joinCode, setJoinCode] = useState(initialUrlCode);
   const [joinName, setJoinName] = useState('');
 
-  // Slip submission state
+  // Slip submission & manual drag-to-bowl state
   const [slipInputs, setSlipInputs] = useState<string[]>(['']);
   const [slipsSavedFlash, setSlipsSavedFlash] = useState(false);
+  const [recentDropLabel, setRecentDropLabel] = useState<string | null>(null);
+  const [draggingSlipPos, setDraggingSlipPos] = useState<{ x: number; y: number } | null>(null);
+  const [isOverBowlDropZone, setIsOverBowlDropZone] = useState(false);
+  const isSubmittingSlipsRef = useRef(false);
+  const bowlDropZoneRef = useRef<HTMLDivElement | null>(null);
+  const recentDropTimerRef = useRef<number | null>(null);
+  const slipDragPointerIdRef = useRef<number | null>(null);
 
   // Bowl shake & live drag sync state
   const [isPulseShaking, setIsPulseShaking] = useState(false);
@@ -310,9 +318,25 @@ export function App() {
       showToast(ev.message);
     };
 
+    const onSlipDropped = (ev: SlipDroppedEvent) => {
+      const label =
+        ev.addedCount > 1
+          ? `${ev.playerName} dropped ${ev.addedCount} slips!`
+          : `${ev.playerName} dropped a slip!`;
+      setRecentDropLabel(label);
+      if (soundEnabledRef.current) {
+        playPixelRustle();
+      }
+      if (recentDropTimerRef.current) window.clearTimeout(recentDropTimerRef.current);
+      recentDropTimerRef.current = window.setTimeout(() => {
+        setRecentDropLabel(null);
+      }, 2400);
+    };
+
     socket.on('room_state', onRoomState);
     socket.on('bowl_shaken', onBowlShaken);
     socket.on('bowl_dragged', onBowlDragged);
+    socket.on('slip_dropped', onSlipDropped);
     socket.on('turn_timed_out', onTurnTimedOut);
     socket.on('kicked', onKicked);
     socket.on('room_closed', onRoomClosed);
@@ -322,11 +346,13 @@ export function App() {
       socket.off('room_state', onRoomState);
       socket.off('bowl_shaken', onBowlShaken);
       socket.off('bowl_dragged', onBowlDragged);
+      socket.off('slip_dropped', onSlipDropped);
       socket.off('turn_timed_out', onTurnTimedOut);
       socket.off('kicked', onKicked);
       socket.off('room_closed', onRoomClosed);
       socket.off('connect', onConnect);
       if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
+      if (recentDropTimerRef.current) window.clearTimeout(recentDropTimerRef.current);
     };
   }, [showToast, refreshRecentSessions]);
 
@@ -565,29 +591,130 @@ export function App() {
     );
   };
 
-  const handleSubmitSlips = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!roomState || !credentials) return;
+  const allSlipsNonEmpty = useMemo(
+    () =>
+      slipInputs.length > 0 && slipInputs.every((val) => val.trim().length > 0),
+    [slipInputs]
+  );
+
+  const hasUnsavedSlipChanges = useMemo(() => {
+    if (!roomState) return false;
+    if (roomState.me.mySlips.length !== slipInputs.length) return true;
+    return slipInputs.some((val, i) => val.trim() !== roomState.me.mySlips[i]);
+  }, [roomState, slipInputs]);
+
+  const submitSlipsNow = useCallback(() => {
+    if (!roomState || !credentials || isSubmittingSlipsRef.current) return;
+    if (roomState.status !== 'OPEN') return;
+
+    const trimmed = slipInputs.map((val) => val.trim());
+    if (trimmed.some((val) => val.length === 0)) {
+      setError('Please write your paper slip before dropping it into the bowl.');
+      return;
+    }
+
+    const unchanged =
+      roomState.me.mySlips.length === trimmed.length &&
+      roomState.me.mySlips.every((val, i) => val === trimmed[i]);
+    if (unchanged) {
+      showToast('Already in the bowl!');
+      return;
+    }
+
+    const isUpdate = roomState.me.mySlips.length === trimmed.length;
     setError(null);
+    isSubmittingSlipsRef.current = true;
     setIsBusy(true);
     socket.emit(
       'submit_slips',
       {
         roomCode: roomState.code,
         playerToken: credentials.playerToken,
-        slips: slipInputs,
+        slips: trimmed,
       },
       (res) => {
+        isSubmittingSlipsRef.current = false;
         setIsBusy(false);
         if (!res.ok) {
           setError(res.error ?? 'Could not save slips.');
           return;
         }
         setSlipsSavedFlash(true);
-        showToast('Slip dropped in bowl!');
+        showToast(isUpdate ? 'Slip updated in bowl!' : 'Slip dropped in bowl!');
         window.setTimeout(() => setSlipsSavedFlash(false), 1800);
       }
     );
+  }, [roomState, credentials, slipInputs, showToast]);
+
+  const handleSubmitSlips = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitSlipsNow();
+  };
+
+  const isPointOverBowl = useCallback((clientX: number, clientY: number): boolean => {
+    const el = bowlDropZoneRef.current;
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const pad = 20;
+    return (
+      clientX >= rect.left - pad &&
+      clientX <= rect.right + pad &&
+      clientY >= rect.top - pad &&
+      clientY <= rect.bottom + pad
+    );
+  }, []);
+
+  const handleSlipDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!allSlipsNonEmpty || !hasUnsavedSlipChanges || isBusy || isSubmittingSlipsRef.current) {
+      return;
+    }
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    slipDragPointerIdRef.current = e.pointerId;
+    setDraggingSlipPos({ x: e.clientX, y: e.clientY });
+    setIsOverBowlDropZone(isPointOverBowl(e.clientX, e.clientY));
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Safe fallback if pointer capture is unsupported
+    }
+  };
+
+  const handleSlipDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (slipDragPointerIdRef.current !== e.pointerId) return;
+    setDraggingSlipPos({ x: e.clientX, y: e.clientY });
+    setIsOverBowlDropZone(isPointOverBowl(e.clientX, e.clientY));
+  };
+
+  const handleSlipDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (slipDragPointerIdRef.current !== e.pointerId) return;
+    const droppedInside = isPointOverBowl(e.clientX, e.clientY);
+    slipDragPointerIdRef.current = null;
+    setDraggingSlipPos(null);
+    setIsOverBowlDropZone(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore if already released
+    }
+    if (droppedInside) {
+      submitSlipsNow();
+    }
+  };
+
+  const handleSlipDragCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (slipDragPointerIdRef.current !== e.pointerId) return;
+    slipDragPointerIdRef.current = null;
+    setDraggingSlipPos(null);
+    setIsOverBowlDropZone(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore if already released
+    }
   };
 
   const handleCopy = (text: string, label: string) => {
@@ -609,6 +736,21 @@ export function App() {
 
   return (
     <div className="min-h-screen w-full flex flex-col items-center px-3 sm:px-5 py-5 sm:py-8 overflow-x-hidden">
+      {/* Floating pixel slip while dragging to drop into the bowl */}
+      {draggingSlipPos && (
+        <div
+          style={{
+            left: draggingSlipPos.x,
+            top: draggingSlipPos.y,
+            transform: 'translate(-50%, -50%) rotate(-8deg) scale(1.1)',
+          }}
+          className="fixed z-50 pointer-events-none"
+          aria-hidden="true"
+        >
+          <PixelPaperSlip paletteIndex={0} isHovered={isOverBowlDropZone} />
+        </div>
+      )}
+
       {/* Pixel Toast */}
       {toast && (
         <div className="fixed top-4 z-50 pixel-badge bg-[#2b1d14] px-4 py-2 font-pixel-display text-[10px] text-[#fbf4e4]">
@@ -1022,11 +1164,11 @@ export function App() {
             )}
           </section>
 
-          {/* OPEN STATE: Drop Slips + Lobby */}
+          {/* OPEN STATE: Live Fishbowl + Drop Slips */}
           {roomState.status === 'OPEN' && (
             <>
-              <section className="pixel-card p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <section className="pixel-card p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-pixel-display text-[10px] sm:text-xs text-[#2b1d14]">
                     Drop Paper Slip{roomState.settings.slipsPerPerson > 1 ? 's' : ''}
                   </h3>
@@ -1034,6 +1176,38 @@ export function App() {
                     {roomState.totalSlipsInBowl} in bowl
                   </span>
                 </div>
+
+                {/* Live Fishbowl visible during OPEN so dropped slips animate straight in */}
+                <BowlVisual
+                  mode="open"
+                  slipCount={roomState.totalSlipsInBowl}
+                  canInteract={false}
+                  canDraw={false}
+                  activePickerName={null}
+                  shakeCount={0}
+                  isPulseShaking={false}
+                  shakerName={null}
+                  remoteDrag={null}
+                  soundEnabled={soundEnabled}
+                  isDropTargetActive={isOverBowlDropZone}
+                  recentDropLabel={recentDropLabel}
+                  dropZoneRef={bowlDropZoneRef}
+                  onToggleSound={() => setSoundEnabled((prev) => !prev)}
+                  onDragEmit={handleBowlDragEmit}
+                  onTriggerMix={handleMixBowl}
+                  onDraw={handleDrawSlip}
+                />
+
+                {roomState.me.mySlips.length === roomState.settings.slipsPerPerson &&
+                  !hasUnsavedSlipChanges && (
+                    <div className="pixel-panel bg-[#e2f2df] border-[#386843] px-3 py-2 flex items-center gap-2 text-xs font-bold text-[#2b5234]">
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>
+                        In the bowl! You&apos;re ready — edit below if you want to change it before
+                        the host locks.
+                      </span>
+                    </div>
+                  )}
 
                 <form onSubmit={handleSubmitSlips} className="space-y-3">
                   {slipInputs.map((val, idx) => (
@@ -1048,17 +1222,48 @@ export function App() {
                           next[idx] = e.target.value;
                           setSlipInputs(next);
                         }}
-                        placeholder={`Secret slip #${idx + 1} (max ${MAX_SLIP_TEXT_LENGTH} chars)...`}
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                            e.preventDefault();
+                            submitSlipsNow();
+                          }
+                        }}
+                        placeholder={`Secret slip #${idx + 1} (max ${MAX_SLIP_TEXT_LENGTH} chars — Ctrl+Enter to drop)...`}
                         className="pixel-input w-full px-3 py-2.5 font-pixel-slip text-xl leading-snug"
                       />
                     </div>
                   ))}
+
+                  {/* Tactile drag-to-bowl handle */}
+                  {allSlipsNonEmpty && hasUnsavedSlipChanges && (
+                    <div
+                      style={{ touchAction: 'none' }}
+                      onPointerDown={handleSlipDragStart}
+                      onPointerMove={handleSlipDragMove}
+                      onPointerUp={handleSlipDragEnd}
+                      onPointerCancel={handleSlipDragCancel}
+                      className="pixel-panel bg-[#fffdf7] px-3 py-2 flex items-center justify-center gap-3 cursor-grab active:cursor-grabbing select-none"
+                      title="Drag this folded paper straight up into the fishbowl!"
+                    >
+                      <div className="scale-75 -my-2">
+                        <PixelPaperSlip paletteIndex={0} isHovered={isOverBowlDropZone} />
+                      </div>
+                      <span className="font-pixel-body text-[11px] font-bold text-[#5c4030]">
+                        Drag slip into bowl above
+                      </span>
+                    </div>
+                  )}
+
                   <button
                     type="submit"
-                    disabled={isBusy}
+                    disabled={isBusy || !allSlipsNonEmpty || !hasUnsavedSlipChanges}
                     className="pixel-btn w-full bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
                   >
-                    {roomState.me.mySlips.length > 0 ? 'Update My Slip(s)' : 'Drop Into Bowl'}
+                    {roomState.me.mySlips.length > 0
+                      ? hasUnsavedSlipChanges
+                        ? 'Update My Slip(s)'
+                        : 'Dropped In Bowl ✓'
+                      : 'Drop Into Bowl'}
                   </button>
                 </form>
               </section>

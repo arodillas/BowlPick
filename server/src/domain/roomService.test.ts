@@ -295,6 +295,54 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
     const bobState = service.getPublicRoomState(room, bobCreds.playerId);
     expect(bobState.me.mySlips).toEqual(['Bob Secret']);
   });
+
+  it('handles immediate submitSlips independently per player and ignores duplicate rapid drops', () => {
+    const repo = new InMemoryRoomRepository();
+    const service = new RoomService(repo);
+
+    const { room, credentials: hostCreds } = service.createRoom(
+      'Alice',
+      {
+        title: 'Immediate Drop Bowl',
+        allowSelfDraw: false,
+        slipsPerPerson: 1,
+        turnTimeoutSeconds: null,
+      },
+      'sock-alice'
+    );
+    const { credentials: bobCreds } = service.joinRoom(room.code, 'Bob', 'sock-bob');
+
+    const firstDrop = service.submitSlips(
+      room.code,
+      hostCreds.playerToken,
+      ['Alice Wish'],
+      hostCreds.playerId
+    );
+    expect(firstDrop.addedCount).toBe(1);
+    expect(firstDrop.totalSlipsInBowl).toBe(1);
+    expect(firstDrop.isDuplicate).toBe(false);
+
+    // Bob sees Alice as Ready while Bob is still Writing
+    const bobView = service.getPublicRoomState(room, bobCreds.playerId);
+    expect(bobView.totalSlipsInBowl).toBe(1);
+    expect(bobView.participants.find((p) => p.id === hostCreds.playerId)?.hasSubmittedAll).toBe(
+      true
+    );
+    expect(bobView.participants.find((p) => p.id === bobCreds.playerId)?.hasSubmittedAll).toBe(
+      false
+    );
+
+    // Rapid duplicate submission of identical slip text is treated idempotently
+    const dupDrop = service.submitSlips(
+      room.code,
+      hostCreds.playerToken,
+      ['  Alice Wish  '],
+      hostCreds.playerId
+    );
+    expect(dupDrop.isDuplicate).toBe(true);
+    expect(dupDrop.addedCount).toBe(0);
+    expect(dupDrop.totalSlipsInBowl).toBe(1);
+  });
 });
 
 describe('Security hardening (token auth, malformed payloads, rate limiter, caps)', () => {

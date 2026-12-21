@@ -393,4 +393,89 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
     const postLeaveState = await hostAfterLeave;
     expect(postLeaveState.participants.map((p) => p.displayName)).toEqual(['Alice', 'Carol']);
   });
+
+  it('broadcasts immediate slip_dropped and Ready state to waiting players without leaking slip text', async () => {
+    const alice = await connectClient(url);
+    const bob = await connectClient(url);
+    clients.push(alice, bob);
+
+    const createRes = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      alice.emit(
+        'create_room',
+        {
+          hostName: 'Alice',
+          settings: {
+            title: 'Live Drop Lobby',
+            allowSelfDraw: false,
+            slipsPerPerson: 1,
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    const roomCode = createRes.data!.credentials.roomCode;
+    const aliceId = createRes.data!.credentials.playerId;
+    const aliceToken = createRes.data!.credentials.playerToken;
+
+    const joinRes = await new Promise<ActionResponse<JoinRoomResult>>((resolve) => {
+      bob.emit('join_room', { roomCode, displayName: 'Bob' }, resolve);
+    });
+    const bobId = joinRes.data!.credentials.playerId;
+    const bobToken = joinRes.data!.credentials.playerToken;
+
+    const bobSeesDropEvent = new Promise<Record<string, unknown>>((resolve) => {
+      bob.once('slip_dropped', (ev) => resolve(ev as unknown as Record<string, unknown>));
+    });
+    const bobSeesState = waitForRoomState(
+      bob,
+      (s) =>
+        s.totalSlipsInBowl === 1 &&
+        s.participants.find((p) => p.id === aliceId)?.hasSubmittedAll === true &&
+        s.participants.find((p) => p.id === bobId)?.hasSubmittedAll === false
+    );
+
+    const drop1Res = await new Promise<ActionResponse>((resolve) => {
+      alice.emit(
+        'submit_slips',
+        { roomCode, playerToken: aliceToken, slips: ['Alice Super Secret Gift'] },
+        resolve
+      );
+    });
+    expect(drop1Res.ok).toBe(true);
+
+    const [dropEvent, bobState] = await Promise.all([bobSeesDropEvent, bobSeesState]);
+    expect(dropEvent.playerId).toBe(aliceId);
+    expect(dropEvent.playerName).toBe('Alice');
+    expect(dropEvent.addedCount).toBe(1);
+    expect(dropEvent.totalSlipsInBowl).toBe(1);
+    expect(JSON.stringify(dropEvent)).not.toContain('Alice Super Secret Gift');
+    expect(JSON.stringify(bobState)).not.toContain('Alice Super Secret Gift');
+
+    // Duplicate rapid drop should NOT emit a second slip_dropped event
+    let extraDrop = false;
+    const dupGuard = () => {
+      extraDrop = true;
+    };
+    bob.on('slip_dropped', dupGuard);
+    const dupRes = await new Promise<ActionResponse>((resolve) => {
+      alice.emit(
+        'submit_slips',
+        { roomCode, playerToken: aliceToken, slips: ['Alice Super Secret Gift'] },
+        resolve
+      );
+    });
+    expect(dupRes.ok).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    bob.off('slip_dropped', dupGuard);
+    expect(extraDrop).toBe(false);
+
+    // Bob can still submit immediately after
+    const aliceSeesBoth = waitForRoomState(alice, (s) => s.totalSlipsInBowl === 2);
+    const drop2Res = await new Promise<ActionResponse>((resolve) => {
+      bob.emit('submit_slips', { roomCode, playerToken: bobToken, slips: ['Bob Gift'] }, resolve);
+    });
+    expect(drop2Res.ok).toBe(true);
+    await aliceSeesBoth;
+  });
 });

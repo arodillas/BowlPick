@@ -12,6 +12,7 @@ export interface RemoteDragState {
 
 interface BowlVisualProps {
   slipCount: number;
+  mode?: 'open' | 'drawing';
   canInteract: boolean;
   canDraw: boolean;
   activePickerName: string | null;
@@ -20,6 +21,9 @@ interface BowlVisualProps {
   shakerName: string | null;
   remoteDrag: RemoteDragState | null;
   soundEnabled: boolean;
+  isDropTargetActive?: boolean;
+  recentDropLabel?: string | null;
+  dropZoneRef?: React.RefObject<HTMLDivElement | null>;
   onToggleSound: () => void;
   onDragEmit: (payload: Omit<BowlDragPayload, 'roomCode' | 'playerToken'>) => void;
   onTriggerMix: () => void;
@@ -97,7 +101,7 @@ function createInitialSlips(count: number): SlipPhysics[] {
   return slips;
 }
 
-function PixelPaperSlip({
+export function PixelPaperSlip({
   paletteIndex,
   isHovered,
 }: {
@@ -258,6 +262,7 @@ function FishbowlFrontGlassSvg() {
 
 export const BowlVisual: React.FC<BowlVisualProps> = ({
   slipCount,
+  mode = 'drawing',
   canInteract,
   canDraw,
   activePickerName,
@@ -266,11 +271,17 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   shakerName,
   remoteDrag,
   soundEnabled,
+  isDropTargetActive = false,
+  recentDropLabel = null,
+  dropZoneRef,
   onToggleSound,
   onDragEmit,
   onTriggerMix,
   onDraw,
 }) => {
+  const isOpenMode = mode === 'open';
+  const effectiveInteract = !isOpenMode && canInteract;
+  const effectiveDraw = !isOpenMode && canDraw;
   const visibleSlips = Math.min(slipCount, 12);
 
   const [isDraggingLocal, setIsDraggingLocal] = useState(false);
@@ -296,21 +307,6 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   const lastEmitAtRef = useRef(0);
   const lastMixAtRef = useRef(0);
   const lastRemotePosRef = useRef({ dx: 0, dy: 0 });
-
-  // Sync physics array length when slip count changes
-  useEffect(() => {
-    const current = slipsRef.current;
-    if (current.length === visibleSlips) return;
-    if (visibleSlips < current.length) {
-      const next = current.slice(0, visibleSlips);
-      slipsRef.current = next;
-      setSlipsRender([...next]);
-    } else {
-      const next = createInitialSlips(visibleSlips);
-      slipsRef.current = next;
-      setSlipsRender([...next]);
-    }
-  }, [visibleSlips]);
 
   // Cleanup animation frame and pick timer on unmount
   useEffect(() => {
@@ -338,35 +334,38 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
       s.y += s.vy * dt;
       s.angle += s.vAngle * dt;
 
-      // Elliptical inner wall collision (foreshortened so slips rest low on bottom floor)
+      // Elliptical inner wall collision (allow slips spawned above the rim to fall cleanly in)
       const rx = INNER_RX - SLIP_HALF_X;
       const ry = INNER_RY - SLIP_HALF_Y;
-      const nx = s.x / rx;
-      const ny = s.y / ry;
-      const distSq = nx * nx + ny * ny;
+      const isEnteringFromTop = s.y < -ry && s.vy >= 0 && Math.abs(s.x) <= rx * 0.9;
+      if (!isEnteringFromTop) {
+        const nx = s.x / rx;
+        const ny = s.y / ry;
+        const distSq = nx * nx + ny * ny;
 
-      if (distSq > 1) {
-        const dist = Math.sqrt(distSq);
-        const cx = nx / dist;
-        const cy = ny / dist;
-        s.x = cx * rx;
-        s.y = cy * ry;
+        if (distSq > 1) {
+          const dist = Math.sqrt(distSq);
+          const cx = nx / dist;
+          const cy = ny / dist;
+          s.x = cx * rx;
+          s.y = cy * ry;
 
-        // Compute outward unit normal on ellipse
-        const gX = cx / rx;
-        const gY = cy / ry;
-        const gLen = Math.hypot(gX, gY) || 1;
-        const unx = gX / gLen;
-        const uny = gY / gLen;
+          // Compute outward unit normal on ellipse
+          const gX = cx / rx;
+          const gY = cy / ry;
+          const gLen = Math.hypot(gX, gY) || 1;
+          const unx = gX / gLen;
+          const uny = gY / gLen;
 
-        const vn = s.vx * unx + s.vy * uny;
-        if (vn > 0) {
-          s.vx -= (1 + RESTITUTION) * vn * unx;
-          s.vy -= (1 + RESTITUTION) * vn * uny;
-          // Damp spin on floor impact
-          if (uny > 0.6) {
-            s.vx *= 0.88;
-            s.vAngle *= 0.8;
+          const vn = s.vx * unx + s.vy * uny;
+          if (vn > 0) {
+            s.vx -= (1 + RESTITUTION) * vn * unx;
+            s.vy -= (1 + RESTITUTION) * vn * uny;
+            // Damp spin on floor impact
+            if (uny > 0.6) {
+              s.vx *= 0.88;
+              s.vAngle *= 0.8;
+            }
           }
         }
       }
@@ -416,6 +415,36 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
       rafRef.current = requestAnimationFrame(stepPhysics);
     }
   }, [stepPhysics]);
+
+  // Sync physics array length when slip count changes (animate new drops falling through top rim)
+  useEffect(() => {
+    const current = slipsRef.current;
+    if (current.length === visibleSlips) return;
+    if (visibleSlips < current.length) {
+      const next = current.slice(0, visibleSlips);
+      slipsRef.current = next;
+      setSlipsRender([...next]);
+    } else {
+      const added: SlipPhysics[] = [];
+      for (let i = current.length; i < visibleSlips; i++) {
+        const dropIdx = i - current.length;
+        added.push({
+          id: i,
+          x: (Math.random() - 0.5) * 40,
+          y: -76 - dropIdx * 16,
+          vx: (Math.random() - 0.5) * 45,
+          vy: 90,
+          angle: RESTING_ANGLES[i % RESTING_ANGLES.length],
+          vAngle: (Math.random() - 0.5) * 180,
+          paletteIndex: i % SLIP_PALETTES.length,
+        });
+      }
+      const next = [...current, ...added];
+      slipsRef.current = next;
+      setSlipsRender([...next]);
+      wakePhysics();
+    }
+  }, [visibleSlips, wakePhysics]);
 
   const impulseSlips = useCallback(
     (ix: number, iy: number, swirlStrength = 1) => {
@@ -510,7 +539,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!canInteract || pickingSlipIndex !== null) return;
+    if (!effectiveInteract || pickingSlipIndex !== null) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
 
     const target = e.target as HTMLElement;
@@ -534,7 +563,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!canInteract || !pointerActiveRef.current || pointerIdRef.current !== e.pointerId) return;
+    if (!effectiveInteract || !pointerActiveRef.current || pointerIdRef.current !== e.pointerId) return;
 
     const stepX = e.clientX - lastPosRef.current.x;
     const stepY = e.clientY - lastPosRef.current.y;
@@ -597,16 +626,26 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
     triggerAnimatedPick(randomIdx);
   };
 
-  const activeRemote = !canInteract && remoteDrag?.isDragging ? remoteDrag : null;
-  const renderDx = canInteract ? localOffset.dx : (activeRemote?.dx ?? 0);
-  const renderDy = canInteract ? localOffset.dy : (activeRemote?.dy ?? 0);
-  const renderTilt = canInteract ? localOffset.tilt : (activeRemote?.tilt ?? 0);
+  const activeRemote = !effectiveInteract && remoteDrag?.isDragging ? remoteDrag : null;
+  const renderDx = effectiveInteract ? localOffset.dx : (activeRemote?.dx ?? 0);
+  const renderDy = effectiveInteract ? localOffset.dy : (activeRemote?.dy ?? 0);
+  const renderTilt = effectiveInteract ? localOffset.tilt : (activeRemote?.tilt ?? 0);
   const isActivelyMoving = isDraggingLocal || Boolean(activeRemote) || isPulseShaking;
 
   const bowlTransform = `translate3d(${(renderDx * MAX_OFFSET_X).toFixed(1)}px, ${(renderDy * MAX_OFFSET_Y).toFixed(1)}px, 0) rotate(${(renderTilt * MAX_TILT_DEG).toFixed(1)}deg)`;
 
   let statusBadge: string | null = null;
-  if (activeRemote) {
+  if (isOpenMode) {
+    if (isDropTargetActive) {
+      statusBadge = 'DROP SLIP HERE!';
+    } else if (recentDropLabel) {
+      statusBadge = recentDropLabel;
+    } else if (slipCount === 0) {
+      statusBadge = 'WAITING FOR SLIPS';
+    } else {
+      statusBadge = `${slipCount} ${slipCount === 1 ? 'SLIP' : 'SLIPS'} IN BOWL`;
+    }
+  } else if (activeRemote) {
     statusBadge = `${activeRemote.pickerName} is mixing...`;
   } else if (shakerName && isPulseShaking) {
     statusBadge = `${shakerName} shook the bowl!`;
@@ -614,7 +653,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
     statusBadge = 'PICKING SLIP...';
   } else if (isDraggingLocal) {
     statusBadge = 'MIXING...';
-  } else if (canInteract) {
+  } else if (effectiveInteract) {
     statusBadge = 'SHAKE OR TAP A SLIP!';
   } else if (activePickerName) {
     statusBadge = `Waiting for ${activePickerName}...`;
@@ -628,9 +667,9 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
           {statusBadge && (
             <span
               className={`pixel-badge inline-block px-2.5 py-1 font-pixel-display text-[9px] sm:text-[10px] leading-snug ${
-                isActivelyMoving || pickingSlipIndex !== null
+                isDropTargetActive || recentDropLabel || isActivelyMoving || pickingSlipIndex !== null
                   ? 'bg-[#f2c17d] text-[#2b1d14] animate-rustle-flash'
-                  : canInteract
+                  : effectiveInteract
                     ? 'bg-[#d97736] text-[#fbf4e4]'
                     : 'bg-[#f3e3c3] text-[#5c4030]'
               }`}
@@ -641,9 +680,11 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="pixel-badge bg-[#fffdf7] px-2.5 py-1 font-pixel-display text-[9px] sm:text-[10px] text-[#2b1d14]">
-            SHAKES: {shakeCount}
-          </span>
+          {!isOpenMode && (
+            <span className="pixel-badge bg-[#fffdf7] px-2.5 py-1 font-pixel-display text-[9px] sm:text-[10px] text-[#2b1d14]">
+              SHAKES: {shakeCount}
+            </span>
+          )}
           <button
             type="button"
             onClick={onToggleSound}
@@ -658,20 +699,25 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
 
       {/* Interactive See-Through Pixel Fishbowl Stage */}
       <div
-        style={{ touchAction: 'none' }}
+        ref={dropZoneRef}
+        style={{ touchAction: isOpenMode ? 'auto' : 'none' }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
-        className={`relative w-full max-w-sm h-64 sm:h-72 flex items-center justify-center overflow-visible ${
-          canInteract
+        className={`relative w-full max-w-sm ${isOpenMode ? 'h-56 sm:h-64' : 'h-64 sm:h-72'} flex items-center justify-center overflow-visible transition-colors ${
+          isDropTargetActive
+            ? 'border-2 border-dashed border-[#d97736] bg-[#f2c17d]/30'
+            : ''
+        } ${
+          effectiveInteract
             ? isDraggingLocal
               ? 'cursor-grabbing'
               : 'cursor-grab'
             : 'cursor-default'
         }`}
         aria-label={
-          canInteract
+          effectiveInteract
             ? 'Drag the fishbowl to shake and swirl the papers, or tap any paper inside to draw'
             : 'See-through glass mixing fishbowl'
         }
@@ -698,7 +744,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
           <div className="absolute inset-0 z-20 flex items-center justify-center pt-5">
             {slipsRender.map((s) => {
               const isPickingThis = pickingSlipIndex === s.id;
-              const isHoveredThis = hoveredSlipIndex === s.id && canDraw && pickingSlipIndex === null;
+              const isHoveredThis = hoveredSlipIndex === s.id && effectiveDraw && pickingSlipIndex === null;
               const tx = Math.round(isPickingThis ? s.x * 0.25 : s.x);
               const ty = Math.round(isPickingThis ? -132 : s.y);
               const snappedRot = isPickingThis ? 0 : Math.round(s.angle / 15) * 15;
@@ -710,17 +756,17 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
                   type="button"
                   data-slip="true"
                   data-slip-index={s.id}
-                  disabled={!canDraw || pickingSlipIndex !== null}
-                  tabIndex={canDraw ? 0 : -1}
-                  aria-label={canDraw ? `Pick paper slip ${s.id + 1}` : undefined}
+                  disabled={!effectiveDraw || pickingSlipIndex !== null}
+                  tabIndex={effectiveDraw ? 0 : -1}
+                  aria-label={effectiveDraw ? `Pick paper slip ${s.id + 1}` : undefined}
                   onMouseEnter={() => {
-                    if (canDraw && !isDraggingLocal) setHoveredSlipIndex(s.id);
+                    if (effectiveDraw && !isDraggingLocal) setHoveredSlipIndex(s.id);
                   }}
                   onMouseLeave={() => {
                     setHoveredSlipIndex((prev) => (prev === s.id ? null : prev));
                   }}
                   onKeyDown={(e) => {
-                    if (canDraw && (e.key === 'Enter' || e.key === ' ')) {
+                    if (effectiveDraw && (e.key === 'Enter' || e.key === ' ')) {
                       e.preventDefault();
                       triggerAnimatedPick(s.id);
                     }
@@ -734,7 +780,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
                     zIndex: isPickingThis ? 50 : isHoveredThis ? 35 : 20 + s.id,
                   }}
                   className={`absolute p-0 border-0 bg-transparent focus:outline-none ${
-                    canDraw ? 'cursor-pointer pointer-events-auto' : 'cursor-default pointer-events-none'
+                    effectiveDraw ? 'cursor-pointer pointer-events-auto' : 'cursor-default pointer-events-none'
                   }`}
                 >
                   <PixelPaperSlip paletteIndex={s.paletteIndex} isHovered={isHoveredThis} />
@@ -762,15 +808,19 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
       </div>
 
       {/* Helper text */}
-      <p className="text-[11px] sm:text-xs text-[#5c4030] text-center mb-3">
-        {canInteract
-          ? 'Drag the glass bowl to swirl papers, or tap any paper inside to pick!'
-          : 'Watch the papers swirl live inside the bowl.'}
+      <p className="text-[11px] sm:text-xs text-[#5c4030] text-center mt-2 mb-1">
+        {isOpenMode
+          ? isDropTargetActive
+            ? 'Release to drop your slip into the bowl!'
+            : 'Slips drop straight in as each player finishes.'
+          : effectiveInteract
+            ? 'Drag the glass bowl to swirl papers, or tap any paper inside to pick!'
+            : 'Watch the papers swirl live inside the bowl.'}
       </p>
 
       {/* Accessible Fallback Buttons */}
-      {canInteract && (
-        <div className="w-full flex flex-col sm:flex-row gap-3">
+      {effectiveInteract && (
+        <div className="w-full flex flex-col sm:flex-row gap-3 mt-2">
           <button
             type="button"
             disabled={pickingSlipIndex !== null}
@@ -781,7 +831,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
           </button>
           <button
             type="button"
-            disabled={!canDraw || pickingSlipIndex !== null}
+            disabled={!effectiveDraw || pickingSlipIndex !== null}
             onClick={handlePickRandomButton}
             className="pixel-btn flex-1 bg-[#d97736] px-4 py-2.5 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
           >

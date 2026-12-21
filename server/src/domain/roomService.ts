@@ -246,7 +246,14 @@ export class RoomService {
     playerToken: unknown,
     slipsInput: unknown,
     expectedPlayerId?: string
-  ): Room {
+  ): {
+    room: Room;
+    playerId: string;
+    playerName: string;
+    addedCount: number;
+    totalSlipsInBowl: number;
+    isDuplicate: boolean;
+  } {
     const room = this.requireRoom(roomCode);
     if (room.status !== 'OPEN') {
       throw new DomainError('Cannot edit slips after the bowl has been locked.');
@@ -258,6 +265,26 @@ export class RoomService {
       throw new DomainError(check.error!);
     }
 
+    const isDuplicate =
+      participant.slips.length === check.values.length &&
+      participant.slips.every((slip, idx) => slip.text === check.values[idx]);
+
+    if (isDuplicate) {
+      const totalSlipsInBowl = Array.from(room.participants.values()).reduce(
+        (sum, p) => sum + p.slips.length,
+        0
+      );
+      return {
+        room,
+        playerId: participant.id,
+        playerName: participant.displayName,
+        addedCount: 0,
+        totalSlipsInBowl,
+        isDuplicate: true,
+      };
+    }
+
+    const addedCount = Math.max(0, check.values.length - participant.slips.length);
     participant.slips = check.values.map((text) => ({
       id: randomUUID(),
       authorId: participant.id,
@@ -266,7 +293,20 @@ export class RoomService {
 
     room.lastActivityAt = Date.now();
     this.repo.save(room);
-    return room;
+
+    const totalSlipsInBowl = Array.from(room.participants.values()).reduce(
+      (sum, p) => sum + p.slips.length,
+      0
+    );
+
+    return {
+      room,
+      playerId: participant.id,
+      playerName: participant.displayName,
+      addedCount,
+      totalSlipsInBowl,
+      isDuplicate: false,
+    };
   }
 
   kickParticipant(

@@ -99,10 +99,19 @@ export interface TurnTimeoutEvent {
   timestamp: number;
 }
 
+export interface SlipDroppedEvent {
+  playerId: string;
+  playerName: string;
+  addedCount: number;
+  totalSlipsInBowl: number;
+  timestamp: number;
+}
+
 export interface ServerToClientEvents {
   room_state: (state: PublicRoomState) => void;
   bowl_shaken: (event: BowlShakenEvent) => void;
   bowl_dragged: (event: BowlDraggedEvent) => void;
+  slip_dropped: (event: SlipDroppedEvent) => void;
   turn_timed_out: (event: TurnTimeoutEvent) => void;
   kicked: (reason: string) => void;
   room_closed: (reason: string) => void;
