@@ -35,7 +35,21 @@ function handleError(err: unknown): { ok: false; error: string } {
   return { ok: false, error: 'An unexpected error occurred.' };
 }
 
-function broadcastRoomState(io: TypedServer, roomService: RoomService, room: Room): void {
+function bindSocketToRoom(socket: TypedSocket, roomCode: string, playerId: string): void {
+  if (socket.data.roomCode && socket.data.roomCode !== roomCode) {
+    socket.leave(socket.data.roomCode);
+  }
+  for (const joinedRoom of Array.from(socket.rooms)) {
+    if (joinedRoom !== socket.id && joinedRoom !== roomCode) {
+      socket.leave(joinedRoom);
+    }
+  }
+  socket.data.roomCode = roomCode;
+  socket.data.playerId = playerId;
+  socket.join(roomCode);
+}
+
+export function broadcastRoomState(io: TypedServer, roomService: RoomService, room: Room): void {
   const notifiedSocketIds = new Set<string>();
   const adapterRoom = io.sockets.adapter.rooms.get(room.code);
 
@@ -43,8 +57,9 @@ function broadcastRoomState(io: TypedServer, roomService: RoomService, room: Roo
     for (const socketId of adapterRoom) {
       const targetSocket = io.sockets.sockets.get(socketId);
       const pid = targetSocket?.data.playerId;
-      if (targetSocket && pid && room.participants.has(pid)) {
-        const state = roomService.getPublicRoomState(room, pid);
+      const participant = pid ? room.participants.get(pid) : undefined;
+      if (targetSocket && participant && participant.socketId === socketId) {
+        const state = roomService.getPublicRoomState(room, pid!);
         targetSocket.emit('room_state', state);
         notifiedSocketIds.add(socketId);
       }
@@ -55,9 +70,7 @@ function broadcastRoomState(io: TypedServer, roomService: RoomService, room: Roo
     if (participant.socketId && participant.isConnected && !notifiedSocketIds.has(participant.socketId)) {
       const targetSocket = io.sockets.sockets.get(participant.socketId);
       if (targetSocket) {
-        targetSocket.data.roomCode = room.code;
-        targetSocket.data.playerId = participant.id;
-        targetSocket.join(room.code);
+        bindSocketToRoom(targetSocket, room.code, participant.id);
         const state = roomService.getPublicRoomState(room, participant.id);
         targetSocket.emit('room_state', state);
         notifiedSocketIds.add(participant.socketId);
@@ -114,6 +127,16 @@ export function registerSocketHandlers(
       return rateLimiter.allow(socket.id, bucket, maxRequests, windowMs);
     };
 
+    const detachFromPreviousRoom = (nextRoomCode: string): void => {
+      const { roomCode: prevRoomCode, playerId: prevPlayerId } = socket.data;
+      if (prevRoomCode && prevRoomCode !== nextRoomCode && prevPlayerId) {
+        const prevRoom = roomService.markDisconnected(prevRoomCode, prevPlayerId, socket.id);
+        if (prevRoom) {
+          broadcastRoomState(io, roomService, prevRoom);
+        }
+      }
+    };
+
     socket.on('create_room', (payload, callback) => {
       try {
         if (!checkLimit('create_room', 5, 60_000)) {
@@ -125,9 +148,8 @@ export function registerSocketHandlers(
           payload.settings,
           socket.id
         );
-        socket.data.roomCode = room.code;
-        socket.data.playerId = credentials.playerId;
-        socket.join(room.code);
+        detachFromPreviousRoom(room.code);
+        bindSocketToRoom(socket, room.code, credentials.playerId);
         const roomState = roomService.getPublicRoomState(room, credentials.playerId);
         safeCallback(callback, { ok: true, data: { credentials, roomState } });
       } catch (err) {
@@ -146,9 +168,8 @@ export function registerSocketHandlers(
           payload.displayName,
           socket.id
         );
-        socket.data.roomCode = room.code;
-        socket.data.playerId = credentials.playerId;
-        socket.join(room.code);
+        detachFromPreviousRoom(room.code);
+        bindSocketToRoom(socket, room.code, credentials.playerId);
         const roomState = roomService.getPublicRoomState(room, credentials.playerId);
         safeCallback(callback, { ok: true, data: { credentials, roomState } });
         broadcastRoomState(io, roomService, room);
@@ -163,15 +184,29 @@ export function registerSocketHandlers(
           throw new DomainError('Too many reconnect attempts. Please wait a moment.');
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
-        const { room, participant } = roomService.reconnectRoom(
+        const { room, participant, previousSocketId } = roomService.reconnectRoom(
           payload.roomCode,
           payload.playerToken,
           payload.hostToken,
           socket.id
         );
-        socket.data.roomCode = room.code;
-        socket.data.playerId = participant.id;
-        socket.join(room.code);
+        detachFromPreviousRoom(room.code);
+        bindSocketToRoom(socket, room.code, participant.id);
+
+        if (previousSocketId && previousSocketId !== socket.id) {
+          const prevSocket = io.sockets.sockets.get(previousSocketId);
+          if (
+            prevSocket &&
+            prevSocket.data.roomCode === room.code &&
+            prevSocket.data.playerId === participant.id
+          ) {
+            prevSocket.leave(room.code);
+            prevSocket.data.roomCode = undefined;
+            prevSocket.data.playerId = undefined;
+            prevSocket.disconnect(true);
+          }
+        }
+
         const roomState = roomService.getPublicRoomState(room, participant.id);
         safeCallback(callback, {
           ok: true,
@@ -198,7 +233,8 @@ export function registerSocketHandlers(
             roomCode,
             payload.playerToken,
             payload.slips,
-            socket.data.playerId
+            socket.data.playerId,
+            socket.id
           );
         safeCallback(callback, { ok: true });
         if (!isDuplicate) {
@@ -229,7 +265,8 @@ export function registerSocketHandlers(
           roomCode,
           payload.hostToken,
           payload.targetPlayerId,
-          socket.data.playerId
+          socket.data.playerId,
+          socket.id
         );
 
         const socketsToEvict = new Set<TypedSocket>();
@@ -274,7 +311,8 @@ export function registerSocketHandlers(
         const room = roomService.updateTurnTimer(
           roomCode,
           payload.hostToken,
-          payload.turnTimeoutSeconds
+          payload.turnTimeoutSeconds,
+          socket.id
         );
         safeCallback(callback, { ok: true });
         syncTurnTimer(room);
@@ -292,7 +330,7 @@ export function registerSocketHandlers(
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = payload.roomCode ?? socket.data.roomCode;
         const { roomClosed, room, roomCode: code, playerId, wasActivePicker, newHost } =
-          roomService.leaveRoom(roomCode, payload.playerToken, socket.data.playerId);
+          roomService.leaveRoom(roomCode, payload.playerToken, socket.data.playerId, socket.id);
 
         socket.data.roomCode = undefined;
         socket.data.playerId = undefined;
@@ -359,7 +397,7 @@ export function registerSocketHandlers(
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = payload.roomCode ?? socket.data.roomCode;
-        const room = roomService.lockBowl(roomCode, payload.hostToken);
+        const room = roomService.lockBowl(roomCode, payload.hostToken, socket.id);
         safeCallback(callback, { ok: true });
         syncTurnTimer(room);
         broadcastRoomState(io, roomService, room);
@@ -378,7 +416,8 @@ export function registerSocketHandlers(
         const { room, pickerId, pickerName, shakeCount } = roomService.mixBowl(
           roomCode,
           payload.playerToken,
-          socket.data.playerId
+          socket.data.playerId,
+          socket.id
         );
         safeCallback(callback, { ok: true });
         io.to(room.code).emit('bowl_shaken', {
@@ -400,7 +439,8 @@ export function registerSocketHandlers(
         roomCode,
         payload.playerToken,
         payload,
-        socket.data.playerId
+        socket.data.playerId,
+        socket.id
       );
       if (!drag) return;
       socket.to(drag.room.code).emit('bowl_dragged', {
@@ -421,7 +461,12 @@ export function registerSocketHandlers(
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = payload.roomCode ?? socket.data.roomCode;
-        const room = roomService.drawSlip(roomCode, payload.playerToken, socket.data.playerId);
+        const room = roomService.drawSlip(
+          roomCode,
+          payload.playerToken,
+          socket.data.playerId,
+          socket.id
+        );
         safeCallback(callback, { ok: true });
         const pickerId = socket.data.playerId ?? '';
         io.to(room.code).emit('bowl_dragged', {
@@ -446,7 +491,12 @@ export function registerSocketHandlers(
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = payload.roomCode ?? socket.data.roomCode;
-        const room = roomService.passBowl(roomCode, payload.playerToken, socket.data.playerId);
+        const room = roomService.passBowl(
+          roomCode,
+          payload.playerToken,
+          socket.data.playerId,
+          socket.id
+        );
         safeCallback(callback, { ok: true });
         const pickerId = socket.data.playerId ?? '';
         io.to(room.code).emit('bowl_dragged', {
@@ -472,7 +522,7 @@ export function registerSocketHandlers(
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = payload.roomCode ?? socket.data.roomCode;
-        const room = roomService.skipTurn(roomCode, payload.hostToken);
+        const room = roomService.skipTurn(roomCode, payload.hostToken, socket.id);
         safeCallback(callback, { ok: true });
         const pickerId = socket.data.playerId ?? '';
         io.to(room.code).emit('bowl_dragged', {
@@ -498,7 +548,7 @@ export function registerSocketHandlers(
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = payload.roomCode ?? socket.data.roomCode;
-        const room = roomService.startNewRound(roomCode, payload.hostToken);
+        const room = roomService.startNewRound(roomCode, payload.hostToken, socket.id);
         safeCallback(callback, { ok: true });
         syncTurnTimer(room);
         broadcastRoomState(io, roomService, room);
@@ -515,7 +565,7 @@ export function registerSocketHandlers(
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = typeof payload.roomCode === 'string' ? payload.roomCode : socket.data.roomCode;
         if (!roomCode) throw new DomainError('Invalid room code.');
-        roomService.closeRoom(roomCode, payload.hostToken);
+        roomService.closeRoom(roomCode, payload.hostToken, socket.id);
         const normalized = roomCode.trim().toUpperCase();
         timerManager.clear(normalized);
         safeCallback(callback, { ok: true });

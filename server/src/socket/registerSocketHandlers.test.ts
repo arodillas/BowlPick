@@ -13,7 +13,7 @@ import type {
 } from '@bowlpick/shared';
 import { InMemoryRoomRepository } from '../repository/InMemoryRoomRepository.js';
 import { RoomService } from '../domain/roomService.js';
-import { registerSocketHandlers } from './registerSocketHandlers.js';
+import { broadcastRoomState, registerSocketHandlers } from './registerSocketHandlers.js';
 
 type TestClient = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -54,6 +54,7 @@ function waitForRoomState(
 describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)', () => {
   let httpServer: http.Server;
   let io: Server<ClientToServerEvents, ServerToClientEvents>;
+  let roomService: RoomService;
   let url: string;
   let clients: TestClient[];
 
@@ -64,7 +65,7 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
       cors: { origin: '*' },
     });
     const repo = new InMemoryRoomRepository();
-    const roomService = new RoomService(repo);
+    roomService = new RoomService(repo);
     registerSocketHandlers(io, roomService);
 
     await new Promise<void>((resolve) => {
@@ -635,5 +636,231 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
     });
     expect(rejoinDeleted.ok).toBe(false);
     expect(rejoinDeleted.error).toMatch(/no longer exists/i);
+  });
+
+  it('keeps each socket subscribed to at most one room across create, join, reconnect, and broadcastRoomState', async () => {
+    const hostA = await connectClient(url);
+    const hostB = await connectClient(url);
+    const mover = await connectClient(url);
+    clients.push(hostA, hostB, mover);
+
+    const createA = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      hostA.emit(
+        'create_room',
+        {
+          hostName: 'HostA',
+          settings: {
+            title: 'Room A',
+            allowSelfDraw: false,
+            slipLimitMode: 'one_each',
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    const roomA = createA.data!.credentials.roomCode;
+
+    const createB = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      hostB.emit(
+        'create_room',
+        {
+          hostName: 'HostB',
+          settings: {
+            title: 'Room B',
+            allowSelfDraw: false,
+            slipLimitMode: 'one_each',
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    const roomB = createB.data!.credentials.roomCode;
+
+    // 1. create_room leaves any previously joined room
+    const moverCreate = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      mover.emit(
+        'create_room',
+        {
+          hostName: 'MoverInit',
+          settings: {
+            title: 'Room M1',
+            allowSelfDraw: false,
+            slipLimitMode: 'one_each',
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    const roomM1 = moverCreate.data!.credentials.roomCode;
+    const moverM1Token = moverCreate.data!.credentials.playerToken;
+    const moverServerSocket = io.sockets.sockets.get(mover.id!)!;
+    expect(Array.from(moverServerSocket.rooms).sort()).toEqual([mover.id!, roomM1].sort());
+
+    const moverCreate2 = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      mover.emit(
+        'create_room',
+        {
+          hostName: 'MoverInit2',
+          settings: {
+            title: 'Room M2',
+            allowSelfDraw: false,
+            slipLimitMode: 'one_each',
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    const roomM2 = moverCreate2.data!.credentials.roomCode;
+    expect(moverServerSocket.rooms.has(roomM1)).toBe(false);
+    expect(Array.from(moverServerSocket.rooms).sort()).toEqual([mover.id!, roomM2].sort());
+
+    // 2. join_room leaves Room M2 and subscribes only to Room A
+    const joinARes = await new Promise<ActionResponse<JoinRoomResult>>((resolve) => {
+      mover.emit('join_room', { roomCode: roomA, displayName: 'MoverA' }, resolve);
+    });
+    expect(joinARes.ok).toBe(true);
+    const moverAToken = joinARes.data!.credentials.playerToken;
+    expect(moverServerSocket.rooms.has(roomM2)).toBe(false);
+    expect(Array.from(moverServerSocket.rooms).sort()).toEqual([mover.id!, roomA].sort());
+
+    // 3. reconnect_room leaves Room A and subscribes only to Room M1
+    const reconnM1 = await new Promise<ActionResponse>((resolve) => {
+      mover.emit('reconnect_room', { roomCode: roomM1, playerToken: moverM1Token }, resolve);
+    });
+    expect(reconnM1.ok).toBe(true);
+    expect(moverServerSocket.rooms.has(roomA)).toBe(false);
+    expect(Array.from(moverServerSocket.rooms).sort()).toEqual([mover.id!, roomM1].sort());
+
+    // 4. broadcastRoomState leaves any stray/previous room before joining participant's room
+    const { room: roomBObj } = roomService.reconnectRoom(roomB, createB.data!.credentials.playerToken, createB.data!.credentials.hostToken, hostB.id!);
+    const { room: roomAObj, participant: moverA } = roomService.reconnectRoom(roomA, moverAToken, undefined, mover.id!);
+    moverServerSocket.join(roomBObj.code);
+    moverServerSocket.leave(roomAObj.code);
+    expect(moverServerSocket.rooms.has(roomB)).toBe(true);
+    expect(moverServerSocket.rooms.has(roomM1)).toBe(true);
+    expect(moverA.socketId).toBe(mover.id!);
+
+    broadcastRoomState(io, roomService, roomAObj);
+    expect(moverServerSocket.rooms.has(roomB)).toBe(false);
+    expect(moverServerSocket.rooms.has(roomM1)).toBe(false);
+    expect(Array.from(moverServerSocket.rooms).sort()).toEqual([mover.id!, roomA].sort());
+  });
+
+  it('rejects stale sockets after reconnect, avoids marking reconnected player offline, and spares moved sockets', async () => {
+    const host = await connectClient(url);
+    const bob1 = await connectClient(url);
+    const bob2 = await connectClient(url);
+    clients.push(host, bob1, bob2);
+
+    const createA = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      host.emit(
+        'create_room',
+        {
+          hostName: 'Alice',
+          settings: {
+            title: 'Reconnect Race A',
+            allowSelfDraw: false,
+            slipLimitMode: 'one_each',
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    const roomA = createA.data!.credentials.roomCode;
+
+    const bobJoin = await new Promise<ActionResponse<JoinRoomResult>>((resolve) => {
+      bob1.emit('join_room', { roomCode: roomA, displayName: 'Bob' }, resolve);
+    });
+    const bobId = bobJoin.data!.credentials.playerId;
+    const bobToken = bobJoin.data!.credentials.playerToken;
+
+    // Bob reconnects on bob2 while bob1 is still open in roomA -> bob1 is evicted and disconnected
+    const bob1Disconnected = new Promise<string>((resolve) => {
+      bob1.once('disconnect', resolve);
+    });
+    const reconn1 = await new Promise<ActionResponse<{ roomState: PublicRoomState }>>((resolve) => {
+      bob2.emit('reconnect_room', { roomCode: roomA, playerToken: bobToken }, resolve);
+    });
+    expect(reconn1.ok).toBe(true);
+    await bob1Disconnected;
+
+    // Give disconnect handler a tick to run; Bob must remain connected on bob2
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const roomAObj = roomService.getPublicRoomState(
+      (roomService as unknown as { repo: InMemoryRoomRepository }).repo.getByCode(roomA)!,
+      bobId
+    );
+    expect(roomAObj.participants.find((p) => p.id === bobId)?.isConnected).toBe(true);
+
+    // Connect a third socket holding bobToken (not the active socket) -> must be rejected
+    const imposter = await connectClient(url);
+    clients.push(imposter);
+    const staleSubmit = await new Promise<ActionResponse>((resolve) => {
+      imposter.emit('submit_slips', { roomCode: roomA, playerToken: bobToken, slips: ['Stale'] }, resolve);
+    });
+    expect(staleSubmit.ok).toBe(false);
+    expect(staleSubmit.error).toMatch(/socket session/i);
+
+    // Active bob2 socket succeeds
+    const bob2Submit = await new Promise<ActionResponse>((resolve) => {
+      bob2.emit('submit_slips', { roomCode: roomA, playerToken: bobToken, slips: ['Bob Valid'] }, resolve);
+    });
+    expect(bob2Submit.ok).toBe(true);
+
+    // Simulate a delayed disconnect from a stale socket whose data still points to roomA/bobId
+    const imposterServerSocket = io.sockets.sockets.get(imposter.id!)!;
+    imposterServerSocket.data.roomCode = roomA;
+    imposterServerSocket.data.playerId = bobId;
+    const imposterDisconnected = new Promise<string>((resolve) => {
+      imposter.once('disconnect', resolve);
+    });
+    imposter.disconnect();
+    await imposterDisconnected;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const afterStaleDisconnect = roomService.getPublicRoomState(
+      (roomService as unknown as { repo: InMemoryRoomRepository }).repo.getByCode(roomA)!,
+      bobId
+    );
+    expect(afterStaleDisconnect.participants.find((p) => p.id === bobId)?.isConnected).toBe(true);
+
+    // If previousSocketId has already moved to another room, reconnecting Bob to roomA must NOT disconnect it
+    const otherRoomRes = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      bob2.emit(
+        'create_room',
+        {
+          hostName: 'BobInRoomB',
+          settings: {
+            title: 'Room B',
+            allowSelfDraw: false,
+            slipLimitMode: 'one_each',
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    expect(otherRoomRes.ok).toBe(true);
+    const roomB = otherRoomRes.data!.credentials.roomCode;
+    // Force stale pointer on Room A's participant record to simulate race where socket moved before cleanup
+    const internalRoomA = (roomService as unknown as { repo: InMemoryRoomRepository }).repo.getByCode(roomA)!;
+    internalRoomA.participants.get(bobId)!.socketId = bob2.id!;
+
+    const bob3 = await connectClient(url);
+    clients.push(bob3);
+    const reconnBob3 = await new Promise<ActionResponse>((resolve) => {
+      bob3.emit('reconnect_room', { roomCode: roomA, playerToken: bobToken }, resolve);
+    });
+    expect(reconnBob3.ok).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // bob2 belongs to roomB now, so it must stay connected
+    expect(bob2.connected).toBe(true);
+    expect(io.sockets.sockets.get(bob2.id!)?.data.roomCode).toBe(roomB);
   });
 });

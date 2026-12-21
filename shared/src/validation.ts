@@ -116,11 +116,19 @@ export function validateRoomSettings(settings: unknown): {
     };
   }
 
+  if (typeof record.allowSelfDraw !== 'boolean') {
+    return {
+      valid: false,
+      value: fallback,
+      error: 'Allow self-draw must be a boolean.',
+    };
+  }
+
   return {
     valid: true,
     value: {
       title,
-      allowSelfDraw: Boolean(record.allowSelfDraw),
+      allowSelfDraw: record.allowSelfDraw,
       slipLimitMode,
       turnTimeoutSeconds: timerCheck.value,
     },

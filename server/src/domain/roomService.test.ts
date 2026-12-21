@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_PARTICIPANTS_PER_ROOM } from '@bowlpick/shared';
+import { MAX_PARTICIPANTS_PER_ROOM, validateRoomSettings } from '@bowlpick/shared';
 import { InMemoryRoomRepository } from '../repository/InMemoryRoomRepository.js';
 import { SocketRateLimiter } from '../socket/rateLimiter.js';
 import { TurnTimerManager } from '../socket/turnTimerManager.js';
@@ -542,6 +542,182 @@ describe('Security hardening (token auth, malformed payloads, rate limiter, caps
     expect(limiter.allow('sock-a', 'mix', 2, 1000, 1200)).toBe(true);
     limiter.clearSocket('sock-a');
     expect(limiter.allow('sock-a', 'mix', 2, 1000, 1250)).toBe(true);
+  });
+
+  it('rejects non-boolean allowSelfDraw values in validateRoomSettings and createRoom', () => {
+    const repo = new InMemoryRoomRepository();
+    const service = new RoomService(repo);
+
+    for (const invalidValue of ['false', 'true', 1, 0, null, undefined, {}, []]) {
+      const check = validateRoomSettings({
+        title: 'Strict Bool Bowl',
+        allowSelfDraw: invalidValue,
+        slipLimitMode: 'one_each',
+        turnTimeoutSeconds: 45,
+      });
+      expect(check.valid).toBe(false);
+      expect(check.error).toMatch(/boolean/i);
+
+      expect(() =>
+        service.createRoom(
+          'Alice',
+          {
+            title: 'Strict Bool Bowl',
+            allowSelfDraw: invalidValue,
+            slipLimitMode: 'one_each',
+            turnTimeoutSeconds: 45,
+          },
+          'sock-alice'
+        )
+      ).toThrow(/boolean/i);
+    }
+
+    expect(
+      validateRoomSettings({
+        title: 'Strict Bool Bowl',
+        allowSelfDraw: false,
+        slipLimitMode: 'one_each',
+        turnTimeoutSeconds: null,
+      })
+    ).toEqual({
+      valid: true,
+      value: {
+        title: 'Strict Bool Bowl',
+        allowSelfDraw: false,
+        slipLimitMode: 'one_each',
+        turnTimeoutSeconds: null,
+      },
+    });
+
+    expect(
+      validateRoomSettings({
+        title: 'Strict Bool Bowl',
+        allowSelfDraw: true,
+        slipLimitMode: 'unlimited',
+        turnTimeoutSeconds: 45,
+      }).valid
+    ).toBe(true);
+  });
+
+  it('records new socketId before eviction, rejects stale sockets, and ignores old disconnect', () => {
+    const repo = new InMemoryRoomRepository();
+    const service = new RoomService(repo);
+
+    const { room, credentials: hostCreds } = service.createRoom(
+      'Alice',
+      {
+        title: 'Ownership Bowl',
+        allowSelfDraw: false,
+        slipLimitMode: 'one_each',
+        turnTimeoutSeconds: null,
+      },
+      'sock-alice-1'
+    );
+    const { credentials: bobCreds } = service.joinRoom(room.code, 'Bob', 'sock-bob-1');
+
+    // Reconnect Alice on a new socket while old socket id is still recorded
+    const aliceReconn = service.reconnectRoom(
+      room.code,
+      hostCreds.playerToken,
+      hostCreds.hostToken,
+      'sock-alice-2'
+    );
+    expect(aliceReconn.previousSocketId).toBe('sock-alice-1');
+    expect(aliceReconn.participant.socketId).toBe('sock-alice-2');
+    expect(aliceReconn.participant.isConnected).toBe(true);
+
+    // Delayed disconnect from old socket must NOT mark Alice disconnected
+    expect(service.markDisconnected(room.code, hostCreds.playerId, 'sock-alice-1')).toBeUndefined();
+    expect(room.participants.get(hostCreds.playerId)?.isConnected).toBe(true);
+    expect(room.participants.get(hostCreds.playerId)?.socketId).toBe('sock-alice-2');
+
+    // Stale socket is rejected for both player and host actions
+    expect(() =>
+      service.submitSlips(
+        room.code,
+        hostCreds.playerToken,
+        ['Alice Slip'],
+        hostCreds.playerId,
+        'sock-alice-1'
+      )
+    ).toThrow(/socket session/i);
+    expect(() =>
+      service.updateTurnTimer(room.code, hostCreds.hostToken!, 60, 'sock-alice-1')
+    ).toThrow(/socket session/i);
+    expect(() =>
+      service.kickParticipant(
+        room.code,
+        hostCreds.hostToken!,
+        bobCreds.playerId,
+        hostCreds.playerId,
+        'sock-alice-1'
+      )
+    ).toThrow(/socket session/i);
+
+    // Active socket succeeds
+    service.submitSlips(
+      room.code,
+      hostCreds.playerToken,
+      ['Alice Slip'],
+      hostCreds.playerId,
+      'sock-alice-2'
+    );
+    service.submitSlips(
+      room.code,
+      bobCreds.playerToken,
+      ['Bob Slip'],
+      bobCreds.playerId,
+      'sock-bob-1'
+    );
+    expect(() => service.lockBowl(room.code, hostCreds.hostToken!, 'sock-alice-1')).toThrow(
+      /socket session/i
+    );
+    service.lockBowl(room.code, hostCreds.hostToken!, 'sock-alice-2');
+
+    // Reconnect Bob so sock-bob-1 becomes stale during DRAWING
+    const bobReconn = service.reconnectRoom(
+      room.code,
+      bobCreds.playerToken,
+      undefined,
+      'sock-bob-2'
+    );
+    expect(bobReconn.previousSocketId).toBe('sock-bob-1');
+    expect(bobReconn.participant.socketId).toBe('sock-bob-2');
+
+    const activeId = room.activePickerId!;
+    const activeToken = activeId === hostCreds.playerId ? hostCreds.playerToken : bobCreds.playerToken;
+    const staleSocket = activeId === hostCreds.playerId ? 'sock-alice-1' : 'sock-bob-1';
+    const liveSocket = activeId === hostCreds.playerId ? 'sock-alice-2' : 'sock-bob-2';
+
+    expect(
+      service.validateBowlDrag(room.code, activeToken, { dx: 0.5, dy: 0, tilt: 0.2, isDragging: true }, activeId, staleSocket)
+    ).toBeNull();
+    expect(() => service.mixBowl(room.code, activeToken, activeId, staleSocket)).toThrow(
+      /socket session/i
+    );
+    expect(() => service.drawSlip(room.code, activeToken, activeId, staleSocket)).toThrow(
+      /socket session/i
+    );
+    expect(() => service.passBowl(room.code, activeToken, activeId, staleSocket)).toThrow(
+      /socket session/i
+    );
+    expect(() => service.leaveRoom(room.code, activeToken, activeId, staleSocket)).toThrow(
+      /socket session/i
+    );
+
+    // Live socket works cleanly
+    expect(
+      service.validateBowlDrag(room.code, activeToken, { dx: 0.5, dy: 0, tilt: 0.2, isDragging: true }, activeId, liveSocket)
+    ).not.toBeNull();
+    service.mixBowl(room.code, activeToken, activeId, liveSocket);
+    service.drawSlip(room.code, activeToken, activeId, liveSocket);
+    service.passBowl(room.code, activeToken, activeId, liveSocket);
+    expect(() => service.skipTurn(room.code, hostCreds.hostToken!, 'sock-alice-1')).toThrow(
+      /socket session/i
+    );
+    expect(() => service.closeRoom(room.code, hostCreds.hostToken!, 'sock-alice-1')).toThrow(
+      /socket session/i
+    );
   });
 });
 

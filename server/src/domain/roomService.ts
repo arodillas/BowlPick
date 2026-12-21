@@ -210,7 +210,7 @@ export class RoomService {
     playerToken: unknown,
     hostToken: unknown,
     socketId: string
-  ): { room: Room; participant: Participant } {
+  ): { room: Room; participant: Participant; previousSocketId: string | null } {
     const code = normalizeRoomCode(rawCode);
     const room = this.repo.getByCode(code);
     if (!room) {
@@ -222,6 +222,7 @@ export class RoomService {
       throw new DomainError('Session expired or you already left this room.');
     }
 
+    const previousSocketId = found.socketId && found.socketId !== socketId ? found.socketId : null;
     found.isConnected = true;
     found.socketId = socketId;
     if (tokensMatch(hostToken, room.hostToken)) {
@@ -231,7 +232,7 @@ export class RoomService {
     room.lastActivityAt = Date.now();
     this.repo.save(room);
 
-    return { room, participant: found };
+    return { room, participant: found, previousSocketId };
   }
 
   markDisconnected(roomCode: string, playerId: string, socketId: string): Room | undefined {
@@ -250,7 +251,8 @@ export class RoomService {
     roomCode: unknown,
     playerToken: unknown,
     slipsInput: unknown,
-    expectedPlayerId?: string
+    expectedPlayerId?: string,
+    expectedSocketId?: string
   ): {
     room: Room;
     playerId: string;
@@ -264,7 +266,12 @@ export class RoomService {
       throw new DomainError('Cannot edit slips after the bowl has been locked.');
     }
 
-    const participant = this.requireAuthenticatedParticipant(room, playerToken, expectedPlayerId);
+    const participant = this.requireAuthenticatedParticipant(
+      room,
+      playerToken,
+      expectedPlayerId,
+      expectedSocketId
+    );
     const check = validateSlips(slipsInput, room.settings.slipLimitMode);
     if (!check.valid) {
       throw new DomainError(check.error!);
@@ -361,14 +368,15 @@ export class RoomService {
     roomCode: unknown,
     hostToken: unknown,
     targetPlayerId: unknown,
-    requesterId?: string
+    requesterId?: string,
+    expectedSocketId?: string
   ): {
     room: Room;
     kickedSocketId: string | null;
     kickedPlayerName: string;
   } {
     const room = this.requireRoom(roomCode);
-    this.requireHostToken(room, hostToken);
+    this.requireHostToken(room, hostToken, expectedSocketId);
     if (room.status !== 'OPEN') {
       throw new DomainError('Cannot remove participants after the bowl is locked.');
     }
@@ -397,10 +405,11 @@ export class RoomService {
   updateTurnTimer(
     roomCode: unknown,
     hostToken: unknown,
-    turnTimeoutSeconds: unknown
+    turnTimeoutSeconds: unknown,
+    expectedSocketId?: string
   ): Room {
     const room = this.requireRoom(roomCode);
-    this.requireHostToken(room, hostToken);
+    this.requireHostToken(room, hostToken, expectedSocketId);
     if (room.status !== 'OPEN') {
       throw new DomainError('Turn timer can only be changed before the bowl is locked.');
     }
@@ -420,7 +429,8 @@ export class RoomService {
   leaveRoom(
     roomCode: unknown,
     playerToken: unknown,
-    expectedPlayerId?: string
+    expectedPlayerId?: string,
+    expectedSocketId?: string
   ): {
     roomClosed: boolean;
     room: Room | null;
@@ -435,7 +445,12 @@ export class RoomService {
     } | null;
   } {
     const room = this.requireRoom(roomCode);
-    const participant = this.requireAuthenticatedParticipant(room, playerToken, expectedPlayerId);
+    const participant = this.requireAuthenticatedParticipant(
+      room,
+      playerToken,
+      expectedPlayerId,
+      expectedSocketId
+    );
 
     let newHost: {
       id: string;
@@ -500,9 +515,9 @@ export class RoomService {
     };
   }
 
-  lockBowl(roomCode: unknown, hostToken: unknown): Room {
+  lockBowl(roomCode: unknown, hostToken: unknown, expectedSocketId?: string): Room {
     const room = this.requireRoom(roomCode);
-    this.requireHostToken(room, hostToken);
+    this.requireHostToken(room, hostToken, expectedSocketId);
     if (room.status !== 'OPEN') {
       throw new DomainError('The bowl is already locked.');
     }
@@ -539,13 +554,19 @@ export class RoomService {
   mixBowl(
     roomCode: unknown,
     playerToken: unknown,
-    expectedPlayerId?: string
+    expectedPlayerId?: string,
+    expectedSocketId?: string
   ): { room: Room; pickerId: string; pickerName: string; shakeCount: number } {
     const room = this.requireRoom(roomCode);
     if (room.status !== 'DRAWING') {
       throw new DomainError('You can only mix the bowl during the drawing phase.');
     }
-    const picker = this.requireAuthenticatedParticipant(room, playerToken, expectedPlayerId);
+    const picker = this.requireAuthenticatedParticipant(
+      room,
+      playerToken,
+      expectedPlayerId,
+      expectedSocketId
+    );
     if (room.activePickerId !== picker.id) {
       throw new DomainError('It is not your turn to hold the bowl.');
     }
@@ -598,7 +619,8 @@ export class RoomService {
     roomCode: unknown,
     playerToken: unknown,
     payload: Partial<BowlDragPayload>,
-    expectedPlayerId?: string
+    expectedPlayerId?: string,
+    expectedSocketId?: string
   ): {
     room: Room;
     pickerId: string;
@@ -617,6 +639,7 @@ export class RoomService {
       !picker ||
       picker.hasLeft ||
       (expectedPlayerId && picker.id !== expectedPlayerId) ||
+      (expectedSocketId !== undefined && picker.socketId !== expectedSocketId) ||
       room.activePickerId !== picker.id ||
       picker.drawnSlip !== null
     ) {
@@ -633,12 +656,22 @@ export class RoomService {
     };
   }
 
-  drawSlip(roomCode: unknown, playerToken: unknown, expectedPlayerId?: string): Room {
+  drawSlip(
+    roomCode: unknown,
+    playerToken: unknown,
+    expectedPlayerId?: string,
+    expectedSocketId?: string
+  ): Room {
     const room = this.requireRoom(roomCode);
     if (room.status !== 'DRAWING') {
       throw new DomainError('Drawing is not currently active.');
     }
-    const picker = this.requireAuthenticatedParticipant(room, playerToken, expectedPlayerId);
+    const picker = this.requireAuthenticatedParticipant(
+      room,
+      playerToken,
+      expectedPlayerId,
+      expectedSocketId
+    );
     if (room.activePickerId !== picker.id) {
       throw new DomainError('It is not your turn to draw.');
     }
@@ -682,12 +715,22 @@ export class RoomService {
     return room;
   }
 
-  passBowl(roomCode: unknown, playerToken: unknown, expectedPlayerId?: string): Room {
+  passBowl(
+    roomCode: unknown,
+    playerToken: unknown,
+    expectedPlayerId?: string,
+    expectedSocketId?: string
+  ): Room {
     const room = this.requireRoom(roomCode);
     if (room.status !== 'DRAWING') {
       throw new DomainError('Drawing is not currently active.');
     }
-    const picker = this.requireAuthenticatedParticipant(room, playerToken, expectedPlayerId);
+    const picker = this.requireAuthenticatedParticipant(
+      room,
+      playerToken,
+      expectedPlayerId,
+      expectedSocketId
+    );
     if (room.activePickerId !== picker.id) {
       throw new DomainError('It is not your turn.');
     }
@@ -703,9 +746,9 @@ export class RoomService {
     return room;
   }
 
-  skipTurn(roomCode: unknown, hostToken: unknown): Room {
+  skipTurn(roomCode: unknown, hostToken: unknown, expectedSocketId?: string): Room {
     const room = this.requireRoom(roomCode);
-    this.requireHostToken(room, hostToken);
+    this.requireHostToken(room, hostToken, expectedSocketId);
     if (room.status !== 'DRAWING' || !room.activePickerId) {
       throw new DomainError('No active turn to skip.');
     }
@@ -784,9 +827,9 @@ export class RoomService {
     };
   }
 
-  startNewRound(roomCode: unknown, hostToken: unknown): Room {
+  startNewRound(roomCode: unknown, hostToken: unknown, expectedSocketId?: string): Room {
     const room = this.requireRoom(roomCode);
-    this.requireHostToken(room, hostToken);
+    this.requireHostToken(room, hostToken, expectedSocketId);
     if (room.status !== 'COMPLETED') {
       throw new DomainError('You can only start a new round after the current round completes.');
     }
@@ -817,9 +860,9 @@ export class RoomService {
     return room;
   }
 
-  closeRoom(roomCode: unknown, hostToken: unknown): void {
+  closeRoom(roomCode: unknown, hostToken: unknown, expectedSocketId?: string): void {
     const room = this.requireRoom(roomCode);
-    this.requireHostToken(room, hostToken);
+    this.requireHostToken(room, hostToken, expectedSocketId);
     this.repo.delete(room.code);
   }
 
@@ -942,9 +985,15 @@ export class RoomService {
     return room;
   }
 
-  private requireHostToken(room: Room, hostToken: unknown): void {
+  private requireHostToken(room: Room, hostToken: unknown, expectedSocketId?: string): void {
     if (!tokensMatch(hostToken, room.hostToken)) {
       throw new DomainError('Invalid host token. Host authorization required.');
+    }
+    if (expectedSocketId !== undefined) {
+      const host = Array.from(room.participants.values()).find((p) => p.isHost && !p.hasLeft);
+      if (!host || host.socketId !== expectedSocketId) {
+        throw new DomainError('Host socket session is no longer active. Please reconnect.');
+      }
     }
   }
 
@@ -961,7 +1010,8 @@ export class RoomService {
   private requireAuthenticatedParticipant(
     room: Room,
     playerToken: unknown,
-    expectedPlayerId?: string
+    expectedPlayerId?: string,
+    expectedSocketId?: string
   ): Participant {
     const participant = this.findParticipantByToken(room, playerToken);
     if (!participant || participant.hasLeft) {
@@ -969,6 +1019,9 @@ export class RoomService {
     }
     if (expectedPlayerId && participant.id !== expectedPlayerId) {
       throw new DomainError('Session mismatch. Please refresh and rejoin.');
+    }
+    if (expectedSocketId !== undefined && participant.socketId !== expectedSocketId) {
+      throw new DomainError('Socket session is no longer active. Please reconnect.');
     }
     return participant;
   }
