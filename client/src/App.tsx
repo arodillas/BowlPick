@@ -5,6 +5,7 @@ import {
   Crown,
   Lock,
   LogOut,
+  QrCode,
   RefreshCw,
   RotateCcw,
   SkipForward,
@@ -31,6 +32,7 @@ import {
   type TurnTimeoutEvent,
 } from '@bowlpick/shared';
 import {
+  SERVER_URL,
   clearSessionCredentials,
   listSavedSessions,
   loadSavedSessionCredentials,
@@ -41,8 +43,10 @@ import {
 import { playPixelRustle } from './lib/sound';
 import { BowlVisual, PixelPaperSlip, type RemoteDragState } from './components/BowlVisual';
 import { DrawnSlipCard } from './components/DrawnSlipCard';
+import { QrInviteModal } from './components/QrInviteModal';
 
 type Screen = 'landing' | 'create' | 'join' | 'room';
+type ConnectionStatus = 'connected' | 'reconnecting' | 'offline';
 
 function getRoomCodeFromUrl(): string {
   const match = window.location.pathname.match(/^\/room\/([A-Za-z0-9]{4,10})\/?$/);
@@ -100,6 +104,11 @@ export function App() {
     listSavedSessions()
   );
   const [confirmingLeave, setConfirmingLeave] = useState(false);
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() =>
+    socket.connected ? 'connected' : 'reconnecting'
+  );
+  const [isWakingServer, setIsWakingServer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -275,6 +284,7 @@ export function App() {
       setRoomState(null);
       setRemoteDrag(null);
       setConfirmingLeave(false);
+      setIsQrModalOpen(false);
       setScreen('landing');
       window.history.replaceState(null, '', '/');
       setError(reason);
@@ -287,12 +297,15 @@ export function App() {
       setRoomState(null);
       setRemoteDrag(null);
       setConfirmingLeave(false);
+      setIsQrModalOpen(false);
       setScreen('landing');
       window.history.replaceState(null, '', '/');
       showToast(reason);
     };
 
     const onConnect = () => {
+      setConnectionStatus('connected');
+      setIsWakingServer(false);
       const creds = credentialsRef.current;
       if (!creds) return;
       socket.emit(
@@ -360,6 +373,22 @@ export function App() {
       showToast(ev.message);
     };
 
+    const onDisconnect = () => {
+      setConnectionStatus('offline');
+    };
+
+    const onConnectError = () => {
+      setConnectionStatus('reconnecting');
+    };
+
+    const onReconnectAttempt = () => {
+      setConnectionStatus('reconnecting');
+    };
+
+    const onReconnectFailed = () => {
+      setConnectionStatus('offline');
+    };
+
     socket.on('room_state', onRoomState);
     socket.on('bowl_shaken', onBowlShaken);
     socket.on('bowl_dragged', onBowlDragged);
@@ -369,6 +398,10 @@ export function App() {
     socket.on('kicked', onKicked);
     socket.on('room_closed', onRoomClosed);
     socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    socket.on('connect_error', onConnectError);
+    socket.io.on('reconnect_attempt', onReconnectAttempt);
+    socket.io.on('reconnect_failed', onReconnectFailed);
 
     return () => {
       socket.off('room_state', onRoomState);
@@ -380,10 +413,64 @@ export function App() {
       socket.off('kicked', onKicked);
       socket.off('room_closed', onRoomClosed);
       socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+      socket.off('connect_error', onConnectError);
+      socket.io.off('reconnect_attempt', onReconnectAttempt);
+      socket.io.off('reconnect_failed', onReconnectFailed);
       if (shakeTimerRef.current) window.clearTimeout(shakeTimerRef.current);
       if (recentDropTimerRef.current) window.clearTimeout(recentDropTimerRef.current);
     };
   }, [showToast, refreshRecentSessions]);
+
+  // Ping /health on mount to wake up Render cold-starts cleanly
+  useEffect(() => {
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    let activeController: AbortController | null = null;
+
+    if (socket.connected) {
+      setIsWakingServer(false);
+      return;
+    }
+
+    const showBannerTimer = window.setTimeout(() => {
+      if (!cancelled && !socket.connected) {
+        setIsWakingServer(true);
+      }
+    }, 2000);
+
+    const pingHealth = async () => {
+      if (cancelled || socket.connected) return;
+      activeController = new AbortController();
+      try {
+        const res = await fetch(`${SERVER_URL}/health`, {
+          method: 'GET',
+          signal: activeController.signal,
+          cache: 'no-store',
+        });
+        if (cancelled) return;
+        if (res.ok) {
+          window.clearTimeout(showBannerTimer);
+          setIsWakingServer(false);
+          return;
+        }
+      } catch {
+        // Backend may still be waking up on Render free tier
+      }
+      if (!cancelled && !socket.connected) {
+        retryTimer = window.setTimeout(pingHealth, 3000);
+      }
+    };
+
+    void pingHealth();
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(showBannerTimer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      activeController?.abort();
+    };
+  }, []);
 
   // Turn countdown timer (completely disabled when turnTimeoutSeconds is null)
   useEffect(() => {
@@ -598,6 +685,7 @@ export function App() {
         setSlipText('');
         setRemoteDrag(null);
         setConfirmingLeave(false);
+        setIsQrModalOpen(false);
         setScreen('landing');
         window.history.replaceState(null, '', '/');
         showToast(
@@ -635,6 +723,7 @@ export function App() {
         setSlipText('');
         setRemoteDrag(null);
         setConfirmingLeave(false);
+        setIsQrModalOpen(false);
         setScreen('landing');
         window.history.replaceState(null, '', '/');
         showToast('Room closed for everyone.');
@@ -852,12 +941,56 @@ export function App() {
           </div>
         </button>
 
-        {roomState && (
-          <span className="pixel-badge bg-[#f2c17d] px-2.5 py-1.5 font-pixel-display text-[10px] text-[#2b1d14] tracking-widest">
-            {roomState.code}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span
+            className="pixel-badge inline-flex items-center gap-1.5 bg-[#fffdf7] px-2 py-1 font-pixel-body text-[10px] font-bold text-[#2b1d14]"
+            aria-live="polite"
+          >
+            <span
+              className={`w-2.5 h-2.5 border border-[#2b1d14] ${
+                connectionStatus === 'connected'
+                  ? 'bg-[#4e8a5b]'
+                  : connectionStatus === 'reconnecting'
+                    ? 'bg-[#d97736]'
+                    : 'bg-[#c44536]'
+              }`}
+              aria-hidden="true"
+            />
+            {connectionStatus === 'connected'
+              ? 'Connected'
+              : connectionStatus === 'reconnecting'
+                ? 'Reconnecting...'
+                : 'Offline'}
           </span>
-        )}
+
+          {roomState && (
+            <span className="pixel-badge bg-[#f2c17d] px-2.5 py-1 font-pixel-display text-[10px] text-[#2b1d14] tracking-widest">
+              {roomState.code}
+            </span>
+          )}
+        </div>
       </header>
+
+      {/* Cold-start Render Waking Banner */}
+      {isWakingServer && (
+        <div
+          className="w-full max-w-2xl mb-4 pixel-panel bg-[#f2c17d]/70 px-4 py-3 flex items-center gap-3"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="animate-bowl-bob shrink-0">
+            <PixelMiniBowlIcon />
+          </div>
+          <div className="min-w-0">
+            <p className="font-pixel-display text-[9px] sm:text-[10px] text-[#2b1d14] leading-snug">
+              Waking up the bowl server<span className="pixel-dots" />
+            </p>
+            <p className="font-pixel-body text-[10px] sm:text-[11px] text-[#5c4030] mt-0.5">
+              First request after idle can take ~30–50s on Render&apos;s free tier.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Error Banner */}
       {error && (
@@ -1197,6 +1330,15 @@ export function App() {
                   className="pixel-btn-sm min-h-[40px] bg-[#f3e3c3] px-3 font-pixel-body text-xs font-bold text-[#2b1d14]"
                 >
                   Copy Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsQrModalOpen(true)}
+                  className="pixel-btn-sm min-h-[40px] bg-[#fffdf7] px-3 font-pixel-body text-xs font-bold text-[#2b1d14]"
+                  aria-label="Open QR code invite modal"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  QR
                 </button>
 
                 {!confirmingLeave && (
@@ -1595,6 +1737,15 @@ export function App() {
           )}
 
           {/* PARTICIPANTS LIST */}
+          <QrInviteModal
+            isOpen={isQrModalOpen}
+            roomCode={roomState.code}
+            inviteUrl={`${window.location.origin}/room/${roomState.code}`}
+            onCopyLink={() =>
+              handleCopy(`${window.location.origin}/room/${roomState.code}`, 'Invite link')
+            }
+            onClose={() => setIsQrModalOpen(false)}
+          />
           <section className="pixel-card p-4 sm:p-5">
             <h3 className="font-pixel-display text-[10px] sm:text-xs text-[#2b1d14] flex items-center gap-2 mb-3">
               <Users className="w-4 h-4" />

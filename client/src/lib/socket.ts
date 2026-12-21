@@ -5,7 +5,10 @@ import type {
   SessionCredentials,
 } from '@bowlpick/shared';
 
-const SERVER_URL = import.meta.env.VITE_SERVER_URL ?? 'http://localhost:3001';
+export const SERVER_URL = (import.meta.env.VITE_SERVER_URL ?? 'http://localhost:3001').replace(
+  /\/+$/,
+  ''
+);
 
 export type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 

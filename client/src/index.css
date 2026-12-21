@@ -174,18 +174,25 @@ body {
   80% { transform: translate(6px, -2px) rotate(3deg); }
 }
 
+@keyframes bowlBob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  25% { transform: translateY(-4px) rotate(-3deg); }
+  50% { transform: translateY(-6px) rotate(0deg); }
+  75% { transform: translateY(-3px) rotate(3deg); }
+}
+
 @keyframes slipUnfold {
   0% {
     opacity: 0;
-    transform: scaleY(0.2);
+    transform: translateY(14px) scale(0.92, 0.25);
   }
-  50% {
+  55% {
     opacity: 1;
-    transform: scaleY(1.04);
+    transform: translateY(-2px) scale(1.02, 1.03);
   }
   100% {
     opacity: 1;
-    transform: scaleY(1);
+    transform: translateY(0) scale(1, 1);
   }
 }
 
@@ -194,10 +201,27 @@ body {
     opacity: 0;
     transform: translateY(-16px);
   }
+  65% {
+    opacity: 1;
+    transform: translateY(3px);
+  }
   100% {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+@keyframes slipLand {
+  0% { transform: scale(1.06, 0.92); }
+  50% { transform: scale(0.97, 1.04); }
+  100% { transform: scale(1, 1); }
+}
+
+@keyframes pixelDots {
+  0% { content: ''; }
+  25% { content: '.'; }
+  50% { content: '..'; }
+  75%, 100% { content: '...'; }
 }
 
 @keyframes rustleFlash {
@@ -209,15 +233,48 @@ body {
   animation: bowlShake 0.36s steps(4) both;
 }
 
+.animate-bowl-bob {
+  animation: bowlBob 1.1s steps(4) infinite;
+}
+
 .animate-slip-unfold {
-  animation: slipUnfold 0.36s steps(5) both;
+  animation: slipUnfold 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
   transform-origin: top center;
 }
 
 .animate-slip-drop {
-  animation: slipDrop 0.28s steps(4) both;
+  animation: slipDrop 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slip-land {
+  animation: slipLand 0.22s steps(3) both;
+}
+
+.pixel-dots::after {
+  content: '';
+  display: inline-block;
+  width: 1.5em;
+  text-align: left;
+  animation: pixelDots 1.2s steps(1) infinite;
 }
 
 .animate-rustle-flash {
   animation: rustleFlash 0.32s steps(2) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-bowl-shake,
+  .animate-bowl-bob,
+  .animate-slip-unfold,
+  .animate-slip-drop,
+  .animate-slip-land,
+  .animate-rustle-flash,
+  .pixel-dots::after {
+    animation: none !important;
+  }
+
+  .pixel-btn,
+  .pixel-btn-sm {
+    transition: none !important;
+  }
 }

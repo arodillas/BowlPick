@@ -81,7 +81,7 @@ app.use(cors({ origin: corsOriginValidator }));
 app.use(express.json({ limit: '16kb' }));
 
 app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'bowlpick-server' });
+  res.status(200).json({ status: 'ok', ok: true, service: 'bowlpick-server' });
 });
 
 const server = http.createServer(app);

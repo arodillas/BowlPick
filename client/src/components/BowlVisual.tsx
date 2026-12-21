@@ -73,6 +73,11 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 function createInitialSlips(count: number): SlipPhysics[] {
   const slips: SlipPhysics[] = [];
   for (let i = 0; i < count; i++) {
@@ -425,17 +430,23 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
       slipsRef.current = next;
       setSlipsRender([...next]);
     } else {
+      if (prefersReducedMotion()) {
+        const next = createInitialSlips(visibleSlips);
+        slipsRef.current = next;
+        setSlipsRender([...next]);
+        return;
+      }
       const added: SlipPhysics[] = [];
       for (let i = current.length; i < visibleSlips; i++) {
         const dropIdx = i - current.length;
         added.push({
           id: i,
-          x: (Math.random() - 0.5) * 40,
+          x: (Math.random() - 0.5) * 36,
           y: -76 - dropIdx * 16,
-          vx: (Math.random() - 0.5) * 45,
-          vy: 90,
+          vx: (Math.random() - 0.5) * 48,
+          vy: 130,
           angle: RESTING_ANGLES[i % RESTING_ANGLES.length],
-          vAngle: (Math.random() - 0.5) * 180,
+          vAngle: (Math.random() - 0.5) * 190,
           paletteIndex: i % SLIP_PALETTES.length,
         });
       }
@@ -492,6 +503,11 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   const triggerAnimatedPick = useCallback(
     (slipIdx: number) => {
       if (!canDraw || pickingSlipIndex !== null) return;
+      if (prefersReducedMotion()) {
+        setHoveredSlipIndex(null);
+        onDraw();
+        return;
+      }
       setPickingSlipIndex(slipIdx);
       setHoveredSlipIndex(null);
 
@@ -745,10 +761,10 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
             {slipsRender.map((s) => {
               const isPickingThis = pickingSlipIndex === s.id;
               const isHoveredThis = hoveredSlipIndex === s.id && effectiveDraw && pickingSlipIndex === null;
-              const tx = Math.round(isPickingThis ? s.x * 0.25 : s.x);
-              const ty = Math.round(isPickingThis ? -132 : s.y);
+              const tx = Math.round(isPickingThis ? s.x * 0.2 : s.x);
+              const ty = Math.round(isPickingThis ? -136 : s.y);
               const snappedRot = isPickingThis ? 0 : Math.round(s.angle / 15) * 15;
-              const scale = isPickingThis ? 1.25 : isHoveredThis ? 1.12 : 1;
+              const scale = isPickingThis ? 1.22 : isHoveredThis ? 1.12 : 1;
 
               return (
                 <button
