@@ -107,11 +107,19 @@ export interface SlipDroppedEvent {
   timestamp: number;
 }
 
+export interface HostPromotedEvent {
+  roomCode: string;
+  hostToken: string;
+  message: string;
+  timestamp: number;
+}
+
 export interface ServerToClientEvents {
   room_state: (state: PublicRoomState) => void;
   bowl_shaken: (event: BowlShakenEvent) => void;
   bowl_dragged: (event: BowlDraggedEvent) => void;
   slip_dropped: (event: SlipDroppedEvent) => void;
+  host_promoted: (event: HostPromotedEvent) => void;
   turn_timed_out: (event: TurnTimeoutEvent) => void;
   kicked: (reason: string) => void;
   room_closed: (reason: string) => void;
@@ -128,7 +136,7 @@ export interface ClientToServerEvents {
   ) => void;
   reconnect_room: (
     payload: ReconnectRoomPayload,
-    callback: (res: ActionResponse<{ roomState: PublicRoomState }>) => void
+    callback: (res: ActionResponse<{ roomState: PublicRoomState; hostToken?: string }>) => void
   ) => void;
   submit_slips: (
     payload: SubmitSlipsPayload,

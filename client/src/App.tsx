@@ -22,6 +22,7 @@ import {
   type BowlDragPayload,
   type BowlDraggedEvent,
   type BowlShakenEvent,
+  type HostPromotedEvent,
   type PublicRoomState,
   type RoomSettings,
   type SessionCredentials,
@@ -213,6 +214,7 @@ export function App() {
         if (res.ok && res.data) {
           const refreshed: SessionCredentials = {
             ...savedCreds,
+            ...(res.data.hostToken ? { hostToken: res.data.hostToken } : {}),
             displayName: res.data.roomState.me.displayName,
             roomTitle: res.data.roomState.settings.title,
             savedAt: Date.now(),
@@ -302,6 +304,19 @@ export function App() {
         },
         (res) => {
           if (res.ok && res.data) {
+            if (res.data.hostToken) {
+              const updated: SessionCredentials = {
+                ...creds,
+                hostToken: res.data.hostToken,
+                displayName: res.data.roomState.me.displayName,
+                roomTitle: res.data.roomState.settings.title,
+                savedAt: Date.now(),
+              };
+              credentialsRef.current = updated;
+              saveSessionCredentials(updated);
+              setCredentials(updated);
+              refreshRecentSessions();
+            }
             setRoomState(res.data.roomState);
             setScreen('room');
           }
@@ -328,10 +343,28 @@ export function App() {
       }, 2400);
     };
 
+    const onHostPromoted = (ev: HostPromotedEvent) => {
+      const current = credentialsRef.current;
+      if (current && current.roomCode === ev.roomCode) {
+        const updated: SessionCredentials = {
+          ...current,
+          hostToken: ev.hostToken,
+          savedAt: Date.now(),
+        };
+        // Update ref synchronously so immediate host actions use the new token
+        credentialsRef.current = updated;
+        saveSessionCredentials(updated);
+        setCredentials(updated);
+        refreshRecentSessions();
+      }
+      showToast(ev.message);
+    };
+
     socket.on('room_state', onRoomState);
     socket.on('bowl_shaken', onBowlShaken);
     socket.on('bowl_dragged', onBowlDragged);
     socket.on('slip_dropped', onSlipDropped);
+    socket.on('host_promoted', onHostPromoted);
     socket.on('turn_timed_out', onTurnTimedOut);
     socket.on('kicked', onKicked);
     socket.on('room_closed', onRoomClosed);
@@ -342,6 +375,7 @@ export function App() {
       socket.off('bowl_shaken', onBowlShaken);
       socket.off('bowl_dragged', onBowlDragged);
       socket.off('slip_dropped', onSlipDropped);
+      socket.off('host_promoted', onHostPromoted);
       socket.off('turn_timed_out', onTurnTimedOut);
       socket.off('kicked', onKicked);
       socket.off('room_closed', onRoomClosed);
@@ -517,6 +551,7 @@ export function App() {
         }
         const refreshed: SessionCredentials = {
           ...saved,
+          ...(res.data.hostToken ? { hostToken: res.data.hostToken } : {}),
           displayName: res.data.roomState.me.displayName,
           roomTitle: res.data.roomState.settings.title,
           savedAt: Date.now(),
@@ -538,6 +573,9 @@ export function App() {
 
   const handleLeaveRoom = () => {
     if (!roomState || !credentials) return;
+    const wasHost = roomState.me.isHost;
+    const hadOthers =
+      roomState.participants.filter((p) => p.id !== roomState.me.playerId && !p.hasLeft).length > 0;
     setError(null);
     setIsBusy(true);
     socket.emit(
@@ -557,11 +595,49 @@ export function App() {
         refreshRecentSessions();
         setCredentials(null);
         setRoomState(null);
+        setSlipText('');
         setRemoteDrag(null);
         setConfirmingLeave(false);
         setScreen('landing');
         window.history.replaceState(null, '', '/');
-        showToast('You left the bowl.');
+        showToast(
+          wasHost
+            ? hadOthers
+              ? 'Host transferred. You left the bowl.'
+              : 'Room closed.'
+            : 'You left the bowl.'
+        );
+      }
+    );
+  };
+
+  const handleCloseRoom = () => {
+    if (!roomState || !credentials?.hostToken) return;
+    setError(null);
+    setIsBusy(true);
+    socket.emit(
+      'close_room',
+      {
+        roomCode: roomState.code,
+        hostToken: credentials.hostToken,
+      },
+      (res) => {
+        setIsBusy(false);
+        if (!res.ok) {
+          setError(res.error ?? 'Could not close the room.');
+          setConfirmingLeave(false);
+          return;
+        }
+        clearSessionCredentials(roomState.code);
+        refreshRecentSessions();
+        setCredentials(null);
+        setRoomState(null);
+        setSlipText('');
+        setRemoteDrag(null);
+        setConfirmingLeave(false);
+        setScreen('landing');
+        window.history.replaceState(null, '', '/');
+        showToast('Room closed for everyone.');
       }
     );
   };
@@ -1123,7 +1199,7 @@ export function App() {
                   Copy Link
                 </button>
 
-                {!roomState.me.isHost && !confirmingLeave && (
+                {!confirmingLeave && (
                   <button
                     type="button"
                     onClick={() => setConfirmingLeave(true)}
@@ -1136,33 +1212,56 @@ export function App() {
               </div>
             </div>
 
-            {/* Leave Room confirmation strip for non-host */}
-            {!roomState.me.isHost && confirmingLeave && (
-              <div className="mt-3 pixel-panel bg-[#f8dbd6] border-[#993226] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#7a2319]">
-                  {roomState.status === 'OPEN'
-                    ? 'Leave this lobby and remove your slip(s)?'
-                    : 'Leave this bowl? You will not be able to rejoin this session.'}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingLeave(false)}
-                    className="pixel-btn-sm min-h-[36px] bg-[#fbf4e4] px-3 text-xs font-bold text-[#2b1d14]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={handleLeaveRoom}
-                    className="pixel-btn-sm min-h-[36px] bg-[#c44536] px-3 font-pixel-display text-[9px] text-[#fbf4e4]"
-                  >
-                    Confirm Leave
-                  </button>
+            {/* Leave Room confirmation strip for both host and non-host */}
+            {confirmingLeave && (() => {
+              const otherActivePlayers = roomState.participants.filter(
+                (p) => p.id !== roomState.me.playerId && !p.hasLeft
+              ).length;
+              return (
+                <div className="mt-3 pixel-panel bg-[#f8dbd6] border-[#993226] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#7a2319]">
+                    {roomState.me.isHost
+                      ? otherActivePlayers > 0
+                        ? 'Transfer host to another player and leave, or end the room for everyone?'
+                        : "You're the only one left. Leaving will close this room."
+                      : roomState.status === 'OPEN'
+                        ? 'Leave this lobby and remove your slip(s)?'
+                        : 'Leave this bowl? You will not be able to rejoin this session.'}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingLeave(false)}
+                      className="pixel-btn-sm min-h-[36px] bg-[#fbf4e4] px-3 text-xs font-bold text-[#2b1d14]"
+                    >
+                      Cancel
+                    </button>
+                    {roomState.me.isHost && otherActivePlayers > 0 && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={handleCloseRoom}
+                        className="pixel-btn-sm min-h-[36px] bg-[#5c4030] px-3 font-pixel-display text-[9px] text-[#fbf4e4]"
+                      >
+                        End Room
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={handleLeaveRoom}
+                      className="pixel-btn-sm min-h-[36px] bg-[#c44536] px-3 font-pixel-display text-[9px] text-[#fbf4e4]"
+                    >
+                      {roomState.me.isHost
+                        ? otherActivePlayers > 0
+                          ? 'Transfer Host & Leave'
+                          : 'Leave & Close'
+                        : 'Confirm Leave'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </section>
 
           {/* OPEN STATE: Live Fishbowl + Drop Slips */}
@@ -1484,18 +1583,7 @@ export function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      socket.emit(
-                        'close_room',
-                        {
-                          roomCode: roomState.code,
-                          hostToken: credentials?.hostToken ?? '',
-                        },
-                        (res) => {
-                          if (!res.ok && res.error) setError(res.error);
-                        }
-                      );
-                    }}
+                    onClick={handleCloseRoom}
                     className="pixel-btn bg-[#c44536] px-4 py-3 font-pixel-display text-[10px] text-[#fbf4e4]"
                   >
                     <XCircle className="w-4 h-4" />

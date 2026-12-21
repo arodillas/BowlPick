@@ -173,7 +173,13 @@ export function registerSocketHandlers(
         socket.data.playerId = participant.id;
         socket.join(room.code);
         const roomState = roomService.getPublicRoomState(room, participant.id);
-        safeCallback(callback, { ok: true, data: { roomState } });
+        safeCallback(callback, {
+          ok: true,
+          data: {
+            roomState,
+            hostToken: participant.isHost ? room.hostToken : undefined,
+          },
+        });
         broadcastRoomState(io, roomService, room);
       } catch (err) {
         safeCallback(callback, handleError(err));
@@ -285,14 +291,19 @@ export function registerSocketHandlers(
         }
         if (!isRecord(payload)) throw new DomainError('Invalid request payload.');
         const roomCode = payload.roomCode ?? socket.data.roomCode;
-        const { room, playerId, wasActivePicker } = roomService.leaveRoom(
-          roomCode,
-          payload.playerToken,
-          socket.data.playerId
-        );
+        const { roomClosed, room, roomCode: code, playerId, wasActivePicker, newHost } =
+          roomService.leaveRoom(roomCode, payload.playerToken, socket.data.playerId);
+
         socket.data.roomCode = undefined;
         socket.data.playerId = undefined;
-        socket.leave(room.code);
+        socket.leave(code);
+
+        if (roomClosed || !room) {
+          timerManager.clear(code);
+          safeCallback(callback, { ok: true });
+          return;
+        }
+
         if (wasActivePicker) {
           io.to(room.code).emit('bowl_dragged', {
             pickerId: playerId,
@@ -305,6 +316,35 @@ export function registerSocketHandlers(
           });
           syncTurnTimer(room);
         }
+
+        // Send rotated hostToken privately ONLY to the promoted host's socket(s)
+        if (newHost) {
+          const promotedSockets = new Set<TypedSocket>();
+          const adapterRoom = io.sockets.adapter.rooms.get(room.code);
+          if (adapterRoom) {
+            for (const sid of adapterRoom) {
+              const memberSocket = io.sockets.sockets.get(sid);
+              if (memberSocket && memberSocket.data.playerId === newHost.id) {
+                promotedSockets.add(memberSocket);
+              }
+            }
+          }
+          if (newHost.socketId) {
+            const tracked = io.sockets.sockets.get(newHost.socketId);
+            if (tracked) {
+              promotedSockets.add(tracked);
+            }
+          }
+          for (const targetSocket of promotedSockets) {
+            targetSocket.emit('host_promoted', {
+              roomCode: room.code,
+              hostToken: newHost.hostToken,
+              message: 'The host left — you are now the host!',
+              timestamp: Date.now(),
+            });
+          }
+        }
+
         safeCallback(callback, { ok: true });
         broadcastRoomState(io, roomService, room);
       } catch (err) {

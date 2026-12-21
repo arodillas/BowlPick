@@ -422,14 +422,55 @@ export class RoomService {
     playerToken: unknown,
     expectedPlayerId?: string
   ): {
-    room: Room;
+    roomClosed: boolean;
+    room: Room | null;
+    roomCode: string;
     playerId: string;
     wasActivePicker: boolean;
+    newHost: {
+      id: string;
+      displayName: string;
+      socketId: string | null;
+      hostToken: string;
+    } | null;
   } {
     const room = this.requireRoom(roomCode);
     const participant = this.requireAuthenticatedParticipant(room, playerToken, expectedPlayerId);
+
+    let newHost: {
+      id: string;
+      displayName: string;
+      socketId: string | null;
+      hostToken: string;
+    } | null = null;
+
     if (participant.isHost) {
-      throw new DomainError('The host cannot leave the room. Use Close Room instead.');
+      const remaining = Array.from(room.participants.values()).filter(
+        (p) => p.id !== participant.id && !p.hasLeft
+      );
+      if (remaining.length === 0) {
+        this.repo.delete(room.code);
+        return {
+          roomClosed: true,
+          room: null,
+          roomCode: room.code,
+          playerId: participant.id,
+          wasActivePicker: false,
+          newHost: null,
+        };
+      }
+
+      // Prefer the oldest currently connected player; otherwise fall back to oldest remaining
+      const nextHost = remaining.find((p) => p.isConnected) ?? remaining[0];
+      room.hostToken = generateToken();
+      participant.isHost = false;
+      nextHost.isHost = true;
+      newHost = {
+        id: nextHost.id,
+        displayName: nextHost.displayName,
+        socketId: nextHost.socketId,
+        hostToken: room.hostToken,
+      };
     }
 
     const wasActivePicker =
@@ -449,7 +490,14 @@ export class RoomService {
 
     room.lastActivityAt = Date.now();
     this.repo.save(room);
-    return { room, playerId: participant.id, wasActivePicker };
+    return {
+      roomClosed: false,
+      room,
+      roomCode: room.code,
+      playerId: participant.id,
+      wasActivePicker,
+      newHost,
+    };
   }
 
   lockBowl(roomCode: unknown, hostToken: unknown): Room {

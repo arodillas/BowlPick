@@ -528,4 +528,112 @@ describe('registerSocketHandlers (3-client real-time, kick, drag, leave, rejoin)
     const bobState = await bobSeesSix;
     expect(bobState.totalSlipsInBowl).toBe(6);
   });
+
+  it('promotes next oldest connected player privately when host leaves and deletes empty room', async () => {
+    const alice = await connectClient(url);
+    const bob = await connectClient(url);
+    const carol = await connectClient(url);
+    clients.push(alice, bob, carol);
+
+    const createRes = await new Promise<ActionResponse<CreateRoomResult>>((resolve) => {
+      alice.emit(
+        'create_room',
+        {
+          hostName: 'Alice',
+          settings: {
+            title: 'Transfer Lobby',
+            allowSelfDraw: false,
+            slipLimitMode: 'one_each',
+            turnTimeoutSeconds: null,
+          },
+        },
+        resolve
+      );
+    });
+    const roomCode = createRes.data!.credentials.roomCode;
+    const aliceToken = createRes.data!.credentials.playerToken;
+    const oldHostToken = createRes.data!.credentials.hostToken!;
+
+    const bobJoin = await new Promise<ActionResponse<JoinRoomResult>>((resolve) => {
+      bob.emit('join_room', { roomCode, displayName: 'Bob' }, resolve);
+    });
+    const bobToken = bobJoin.data!.credentials.playerToken;
+
+    const carolJoin = await new Promise<ActionResponse<JoinRoomResult>>((resolve) => {
+      carol.emit('join_room', { roomCode, displayName: 'Carol' }, resolve);
+    });
+    const carolId = carolJoin.data!.credentials.playerId;
+
+    // Carol must NEVER receive host_promoted or the new hostToken
+    let carolGotPromoted = false;
+    const carolGuard = () => {
+      carolGotPromoted = true;
+    };
+    carol.on('host_promoted', carolGuard);
+
+    const bobPromoted = new Promise<{ roomCode: string; hostToken: string; message: string }>(
+      (resolve) => {
+        bob.once('host_promoted', resolve);
+      }
+    );
+    const bobSeesSelfHost = waitForRoomState(
+      bob,
+      (s) => s.participants.length === 2 && s.me.isHost === true
+    );
+    const carolSeesBobHost = waitForRoomState(
+      carol,
+      (s) =>
+        s.participants.length === 2 &&
+        s.participants.find((p) => p.displayName === 'Bob')?.isHost === true
+    );
+
+    const aliceLeaveRes = await new Promise<ActionResponse>((resolve) => {
+      alice.emit('leave_room', { roomCode, playerToken: aliceToken }, resolve);
+    });
+    expect(aliceLeaveRes.ok).toBe(true);
+
+    const [promotedEvent, bobState, carolState] = await Promise.all([
+      bobPromoted,
+      bobSeesSelfHost,
+      carolSeesBobHost,
+    ]);
+    carol.off('host_promoted', carolGuard);
+
+    expect(carolGotPromoted).toBe(false);
+    expect(promotedEvent.roomCode).toBe(roomCode);
+    expect(promotedEvent.hostToken).not.toBe(oldHostToken);
+    expect(bobState.me.isHost).toBe(true);
+    expect(carolState.me.isHost).toBe(false);
+
+    // Old hostToken is rejected; Bob's new hostToken succeeds
+    const oldTokenKick = await new Promise<ActionResponse>((resolve) => {
+      bob.emit(
+        'kick_participant',
+        { roomCode, hostToken: oldHostToken, targetPlayerId: carolId },
+        resolve
+      );
+    });
+    expect(oldTokenKick.ok).toBe(false);
+
+    const newTokenKick = await new Promise<ActionResponse>((resolve) => {
+      bob.emit(
+        'kick_participant',
+        { roomCode, hostToken: promotedEvent.hostToken, targetPlayerId: carolId },
+        resolve
+      );
+    });
+    expect(newTokenKick.ok).toBe(true);
+
+    // Bob is now alone -> leaving deletes the room
+    const lastLeave = await new Promise<ActionResponse>((resolve) => {
+      bob.emit('leave_room', { roomCode, playerToken: bobToken }, resolve);
+    });
+    expect(lastLeave.ok).toBe(true);
+
+    const rejoinDeleted = await new Promise<ActionResponse>((resolve) => {
+      bob.emit('reconnect_room', { roomCode, playerToken: bobToken }, resolve);
+    });
+    expect(rejoinDeleted.ok).toBe(false);
+    expect(rejoinDeleted.error).toMatch(/no longer exists/i);
+  });
 });

@@ -222,11 +222,10 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
     service.submitSlips(room.code, bobCreds.playerToken, ['Bob Wish'], bobCreds.playerId);
     expect(service.getPublicRoomState(room, hostCreds.playerId).totalSlipsInBowl).toBe(1);
 
-    expect(() =>
-      service.leaveRoom(room.code, hostCreds.playerToken, hostCreds.playerId)
-    ).toThrow(/host cannot leave/i);
-
-    service.leaveRoom(room.code, bobCreds.playerToken, bobCreds.playerId);
+    // Non-host Bob leaves in OPEN -> player & slip removed
+    const bobLeave = service.leaveRoom(room.code, bobCreds.playerToken, bobCreds.playerId);
+    expect(bobLeave.roomClosed).toBe(false);
+    expect(bobLeave.newHost).toBeNull();
     const afterOpenLeave = service.getPublicRoomState(room, hostCreds.playerId);
     expect(afterOpenLeave.participants.map((p) => p.displayName)).toEqual(['Alice', 'Carol']);
     expect(afterOpenLeave.totalSlipsInBowl).toBe(0);
@@ -259,6 +258,58 @@ describe('RoomService privacy, turn-lock, auth, and bowl mixing', () => {
     const nextPicker = room.participants.get(nextPickerId)!;
     expect(nextPicker.drawnSlip).not.toBeNull();
     expect(nextPicker.drawnSlip!.text).not.toBe(nextPicker.slips[0].text);
+  });
+
+  it('transfers host and rotates hostToken when host leaves, and deletes room when host is alone', () => {
+    const repo = new InMemoryRoomRepository();
+    const service = new RoomService(repo);
+
+    const { room, credentials: aliceCreds } = service.createRoom(
+      'Alice',
+      {
+        title: 'Host Transfer Bowl',
+        allowSelfDraw: false,
+        slipLimitMode: 'one_each',
+        turnTimeoutSeconds: null,
+      },
+      'sock-alice'
+    );
+    const { credentials: bobCreds } = service.joinRoom(room.code, 'Bob', 'sock-bob');
+    const { credentials: carolCreds } = service.joinRoom(room.code, 'Carol', 'sock-carol');
+
+    service.submitSlips(room.code, aliceCreds.playerToken, ['Alice Slip'], aliceCreds.playerId);
+    const oldHostToken = aliceCreds.hostToken!;
+
+    // Alice (host) leaves while Bob & Carol are connected -> Bob becomes host
+    const hostLeave = service.leaveRoom(room.code, aliceCreds.playerToken, aliceCreds.playerId);
+    expect(hostLeave.roomClosed).toBe(false);
+    expect(hostLeave.newHost?.id).toBe(bobCreds.playerId);
+    expect(hostLeave.newHost?.hostToken).not.toBe(oldHostToken);
+
+    const bobView = service.getPublicRoomState(room, bobCreds.playerId);
+    expect(bobView.me.isHost).toBe(true);
+    expect(bobView.totalSlipsInBowl).toBe(0);
+    expect(bobView.participants.map((p) => p.displayName)).toEqual(['Bob', 'Carol']);
+
+    // Old hostToken is immediately invalidated
+    expect(() =>
+      service.kickParticipant(room.code, oldHostToken, carolCreds.playerId, aliceCreds.playerId)
+    ).toThrow(/host token/i);
+
+    // New hostToken works for privileged actions
+    const kickRes = service.kickParticipant(
+      room.code,
+      hostLeave.newHost!.hostToken,
+      carolCreds.playerId,
+      bobCreds.playerId
+    );
+    expect(kickRes.kickedPlayerName).toBe('Carol');
+
+    // Bob is now alone -> leaving deletes the room completely
+    const finalLeave = service.leaveRoom(room.code, bobCreds.playerToken, bobCreds.playerId);
+    expect(finalLeave.roomClosed).toBe(true);
+    expect(finalLeave.room).toBeNull();
+    expect(repo.getByCode(room.code)).toBeUndefined();
   });
 
   it('restores exact player session on reconnectRoom without duplicating participants', () => {
