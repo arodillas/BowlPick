@@ -54,6 +54,8 @@ interface DraggingOutSlip {
   overTray: boolean;
 }
 
+type BowlToolMode = 'shake' | 'pick';
+
 const MAX_OFFSET_X = 52;
 const MAX_OFFSET_Y = 26;
 const MAX_TILT_DEG = 18;
@@ -61,7 +63,6 @@ const SHAKE_THRESHOLD_PX = 140;
 const DRAG_EMIT_INTERVAL_MS = 60;
 const MIX_COOLDOWN_MS = 520;
 const TAP_MAX_DIST_PX = 10;
-const PULL_OUT_THRESHOLD_PX = 42;
 const PICK_ANIM_DURATION_MS = 280;
 
 // Fishbowl inner elliptical boundary (in pixels relative to belly center)
@@ -79,9 +80,11 @@ const SLIP_PALETTES = [
   { front: '#f5f5f7', back: '#d8dce7', shade: '#e8ebf2', outline: '#52525b' },
   { front: '#faf8f5', back: '#e4dfd7', shade: '#efebe4', outline: '#5c534a' },
   { front: '#f1f5f9', back: '#d4dce7', shade: '#e3e9f2', outline: '#52525b' },
+  { front: '#fcfaf2', back: '#e7e0cf', shade: '#f2ecdc', outline: '#5c534a' },
+  { front: '#f4f8fc', back: '#d5e0ec', shade: '#e6eef6', outline: '#4b5563' },
 ];
 
-const RESTING_ANGLES = [-22, 16, -8, 28, -32, 6, -16, 24, 0, -26, 18, -12];
+const RESTING_ANGLES = [-26, 18, -10, 30, -34, 8, -18, 26, -4, -28, 22, -14];
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -255,6 +258,69 @@ function FishbowlBackSvg() {
   );
 }
 
+function PixelShakeIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      className="pixel-art w-4 h-4 shrink-0"
+      aria-hidden="true"
+    >
+      {/* Motion lines */}
+      <rect x="0" y="5" width="2" height="1" fill="#2b1d14" />
+      <rect x="1" y="8" width="2" height="1" fill="#2b1d14" />
+      <rect x="14" y="5" width="2" height="1" fill="#2b1d14" />
+      <rect x="13" y="8" width="2" height="1" fill="#2b1d14" />
+      {/* Mini bowl */}
+      <rect x="4" y="4" width="8" height="1" fill="#2b1d14" />
+      <rect x="3" y="5" width="1" height="5" fill="#2b1d14" />
+      <rect x="12" y="5" width="1" height="5" fill="#2b1d14" />
+      <rect x="4" y="10" width="2" height="2" fill="#2b1d14" />
+      <rect x="10" y="10" width="2" height="2" fill="#2b1d14" />
+      <rect x="6" y="12" width="4" height="1" fill="#2b1d14" />
+      <rect x="4" y="5" width="8" height="5" fill="#d8ecf8" />
+      <rect x="5" y="10" width="6" height="2" fill="#b8d9ec" />
+      <rect x="5" y="7" width="3" height="2" fill="#ffffff" />
+      <rect x="8" y="8" width="3" height="2" fill="#f3e3c3" />
+    </svg>
+  );
+}
+
+function PixelHandIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      className="pixel-art w-4 h-4 shrink-0"
+      aria-hidden="true"
+    >
+      {/* Outline */}
+      <rect x="5" y="1" width="2" height="1" fill="#2b1d14" />
+      <rect x="4" y="2" width="1" height="5" fill="#2b1d14" />
+      <rect x="7" y="2" width="1" height="3" fill="#2b1d14" />
+      <rect x="8" y="4" width="2" height="1" fill="#2b1d14" />
+      <rect x="10" y="5" width="2" height="1" fill="#2b1d14" />
+      <rect x="12" y="6" width="1" height="5" fill="#2b1d14" />
+      <rect x="2" y="6" width="2" height="1" fill="#2b1d14" />
+      <rect x="1" y="7" width="1" height="2" fill="#2b1d14" />
+      <rect x="2" y="9" width="2" height="2" fill="#2b1d14" />
+      <rect x="4" y="11" width="1" height="2" fill="#2b1d14" />
+      <rect x="11" y="11" width="1" height="2" fill="#2b1d14" />
+      <rect x="5" y="13" width="6" height="1" fill="#2b1d14" />
+      {/* Warm hand fill */}
+      <rect x="5" y="2" width="2" height="5" fill="#fbf4e4" />
+      <rect x="7" y="5" width="3" height="2" fill="#fbf4e4" />
+      <rect x="10" y="6" width="2" height="2" fill="#fbf4e4" />
+      <rect x="2" y="7" width="2" height="2" fill="#fbf4e4" />
+      <rect x="4" y="7" width="8" height="4" fill="#fbf4e4" />
+      <rect x="5" y="11" width="6" height="2" fill="#e6d2b1" />
+      {/* Finger crease pixels */}
+      <rect x="7" y="6" width="1" height="2" fill="#5c4030" />
+      <rect x="9" y="6" width="1" height="2" fill="#5c4030" />
+    </svg>
+  );
+}
+
 /** Layer 3: Front translucent glass sheen, diagonal pixel reflections, 3/4 front oval rim lip */
 function FishbowlFrontGlassSvg() {
   return (
@@ -319,6 +385,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   const effectiveDraw = !isOpenMode && canDraw;
   const visibleSlips = Math.min(slipCount, 12);
 
+  const [toolMode, setToolMode] = useState<BowlToolMode>('shake');
   const [isDraggingLocal, setIsDraggingLocal] = useState(false);
   const [localOffset, setLocalOffset] = useState({ dx: 0, dy: 0, tilt: 0 });
   const [hoveredSlipIndex, setHoveredSlipIndex] = useState<number | null>(null);
@@ -331,6 +398,10 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
     createInitialSlips(visibleSlips)
   );
 
+  const isPickMode = effectiveDraw && toolMode === 'pick';
+  const isShakeMode = effectiveInteract && toolMode === 'shake';
+  const isTrayVisible = effectiveDraw && Boolean(stagedSlip || draggingOutSlip);
+
   const slipsRef = useRef<SlipPhysics[]>(slipsRender);
   const rafRef = useRef<number | null>(null);
   const lastFrameRef = useRef<number>(0);
@@ -342,6 +413,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   const isConfirmingRef = useRef(false);
   const draggingOutSlipRef = useRef<DraggingOutSlip | null>(null);
   const trayDragPointerIdRef = useRef<number | null>(null);
+  const wasShakingRef = useRef(false);
 
   const pointerActiveRef = useRef(false);
   const pointerIdRef = useRef<number | null>(null);
@@ -641,6 +713,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
         window.clearTimeout(confirmTimerRef.current);
         confirmTimerRef.current = null;
       }
+      setToolMode('shake');
       setStagedSlipSync(null);
       setIsConfirmingDraw(false);
       isConfirmingRef.current = false;
@@ -649,6 +722,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
       setDraggingBackPos(null);
       setIsOverBowlReturn(false);
       trayDragPointerIdRef.current = null;
+      wasShakingRef.current = false;
     }
   }, [effectiveDraw, activePickerName, slipCount, setStagedSlipSync]);
 
@@ -690,6 +764,18 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [stagedSlip, effectiveDraw, isConfirmingDraw, handlePutBack, handleConfirmStagedSlip]);
 
+  const handleSelectToolMode = useCallback(
+    (nextMode: BowlToolMode) => {
+      if (isConfirmingRef.current) return;
+      if (nextMode === 'shake' && stagedSlipRef.current) {
+        handlePutBack();
+      }
+      setHoveredSlipIndex(null);
+      setToolMode(nextMode);
+    },
+    [handlePutBack]
+  );
+
   const finishDrag = useCallback(
     (target: HTMLElement, pointerId: number, allowTapDraw: boolean) => {
       if (!pointerActiveRef.current) return;
@@ -706,7 +792,10 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
         // Ignore if capture was already released
       }
 
-      onDragEmit({ dx: 0, dy: 0, tilt: 0, isDragging: false });
+      if (wasShakingRef.current) {
+        onDragEmit({ dx: 0, dy: 0, tilt: 0, isDragging: false });
+      }
+      wasShakingRef.current = false;
 
       if (draggingOutSlipRef.current !== null) {
         const dragged = draggingOutSlipRef.current;
@@ -719,6 +808,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
         }
       } else if (
         allowTapDraw &&
+        toolMode === 'pick' &&
         startedOnSlipIndexRef.current !== null &&
         totalMovedRef.current < TAP_MAX_DIST_PX &&
         effectiveDraw
@@ -729,7 +819,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
       startedOnSlipIndexRef.current = null;
       totalMovedRef.current = 0;
     },
-    [effectiveDraw, onDragEmit, returnSlipToBowl, stageSlipById]
+    [effectiveDraw, onDragEmit, returnSlipToBowl, stageSlipById, toolMode]
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -740,13 +830,32 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
     const slipEl = target.closest<HTMLElement>('[data-slip="true"]');
     const slipIdx = slipEl ? Number(slipEl.dataset.slipIndex) : null;
 
+    if (toolMode === 'pick') {
+      if (!effectiveDraw || slipIdx === null || Number.isNaN(slipIdx)) return;
+      pointerActiveRef.current = true;
+      pointerIdRef.current = e.pointerId;
+      startPosRef.current = { x: e.clientX, y: e.clientY };
+      lastPosRef.current = { x: e.clientX, y: e.clientY };
+      totalMovedRef.current = 0;
+      accumShakeRef.current = 0;
+      startedOnSlipIndexRef.current = slipIdx;
+      wasShakingRef.current = false;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Safe fallback if pointer capture is unsupported
+      }
+      return;
+    }
+
     pointerActiveRef.current = true;
     pointerIdRef.current = e.pointerId;
     startPosRef.current = { x: e.clientX, y: e.clientY };
     lastPosRef.current = { x: e.clientX, y: e.clientY };
     totalMovedRef.current = 0;
     accumShakeRef.current = 0;
-    startedOnSlipIndexRef.current = slipIdx !== null && !Number.isNaN(slipIdx) ? slipIdx : null;
+    startedOnSlipIndexRef.current = null;
+    wasShakingRef.current = true;
     setIsDraggingLocal(true);
 
     try {
@@ -767,34 +876,33 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
     totalMovedRef.current += stepDist;
     accumShakeRef.current += stepDist;
 
-    const rawDx = e.clientX - startPosRef.current.x;
-    const rawDy = e.clientY - startPosRef.current.y;
-
-    // Pull-out mode: dragging a slip downward toward the Confirmation Tray
-    if (startedOnSlipIndexRef.current !== null && effectiveDraw && !isConfirmingRef.current) {
-      const overTray = isPointOverRect(e.clientX, e.clientY, trayRef.current, 24);
-      if (draggingOutSlipRef.current !== null || rawDy > PULL_OUT_THRESHOLD_PX || overTray) {
-        const slipObj = slipsRef.current.find((item) => item.id === startedOnSlipIndexRef.current);
-        if (slipObj) {
-          if (draggingOutSlipRef.current === null) {
-            setLocalOffset({ dx: 0, dy: 0, tilt: 0 });
-            setHoveredSlipIndex(null);
-            onDragEmit({ dx: 0, dy: 0, tilt: 0, isDragging: false });
+    // Pick mode: dragging a folded slip reveals the side confirmation tray
+    if (toolMode === 'pick') {
+      if (startedOnSlipIndexRef.current !== null && effectiveDraw && !isConfirmingRef.current) {
+        if (draggingOutSlipRef.current !== null || totalMovedRef.current >= TAP_MAX_DIST_PX) {
+          const slipObj = slipsRef.current.find((item) => item.id === startedOnSlipIndexRef.current);
+          if (slipObj) {
+            const overTray = isPointOverRect(e.clientX, e.clientY, trayRef.current, 28);
+            if (draggingOutSlipRef.current === null) {
+              setHoveredSlipIndex(null);
+            }
+            const nextDrag: DraggingOutSlip = {
+              id: slipObj.id,
+              paletteIndex: slipObj.paletteIndex,
+              x: e.clientX,
+              y: e.clientY,
+              overTray,
+            };
+            draggingOutSlipRef.current = nextDrag;
+            setDraggingOutSlip(nextDrag);
           }
-          const nextDrag: DraggingOutSlip = {
-            id: slipObj.id,
-            paletteIndex: slipObj.paletteIndex,
-            x: e.clientX,
-            y: e.clientY,
-            overTray,
-          };
-          draggingOutSlipRef.current = nextDrag;
-          setDraggingOutSlip(nextDrag);
-          return;
         }
       }
+      return;
     }
 
+    const rawDx = e.clientX - startPosRef.current.x;
+    const rawDy = e.clientY - startPosRef.current.y;
     const dx = clamp(rawDx / MAX_OFFSET_X, -1, 1);
     const dy = clamp(rawDy / MAX_OFFSET_Y, -1, 1);
     const tilt = clamp(stepX / 16 + dx * 0.45, -1, 1);
@@ -907,14 +1015,15 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
         : available;
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
     if (chosen) {
+      setToolMode('pick');
       stageSlipById(chosen.id);
     }
   };
 
   const activeRemote = !effectiveInteract && remoteDrag?.isDragging ? remoteDrag : null;
-  const renderDx = effectiveInteract ? localOffset.dx : (activeRemote?.dx ?? 0);
-  const renderDy = effectiveInteract ? localOffset.dy : (activeRemote?.dy ?? 0);
-  const renderTilt = effectiveInteract ? localOffset.tilt : (activeRemote?.tilt ?? 0);
+  const renderDx = isShakeMode ? localOffset.dx : (activeRemote?.dx ?? 0);
+  const renderDy = isShakeMode ? localOffset.dy : (activeRemote?.dy ?? 0);
+  const renderTilt = isShakeMode ? localOffset.tilt : (activeRemote?.tilt ?? 0);
   const isActivelyMoving =
     (isDraggingLocal && !draggingOutSlip) || Boolean(activeRemote) || isPulseShaking;
 
@@ -934,7 +1043,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   } else if (isConfirmingDraw) {
     statusBadge = 'OPENING SLIP...';
   } else if (draggingOutSlip) {
-    statusBadge = draggingOutSlip.overTray ? 'RELEASE TO STAGE SLIP!' : 'DRAG TO TRAY TO STAGE';
+    statusBadge = draggingOutSlip.overTray ? 'DROP ON TRAY!' : 'DRAG TO SIDE TRAY';
   } else if (draggingBackPos) {
     statusBadge = isOverBowlReturn ? 'RELEASE TO PUT BACK!' : 'DRAG BACK TO BOWL';
   } else if (activeRemote) {
@@ -942,11 +1051,13 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
   } else if (shakerName && isPulseShaking) {
     statusBadge = `${shakerName} shook the bowl!`;
   } else if (stagedSlip) {
-    statusBadge = 'SLIP IN TRAY — CONFIRM OR SWAP';
+    statusBadge = 'CONFIRM OR PUT BACK';
   } else if (isDraggingLocal) {
     statusBadge = 'MIXING...';
+  } else if (isPickMode) {
+    statusBadge = 'PICK MODE — GRAB A SLIP!';
   } else if (effectiveInteract) {
-    statusBadge = 'SHAKE, TAP, OR DRAG A SLIP!';
+    statusBadge = 'DRAG BOWL TO SHAKE';
   } else if (activePickerName) {
     statusBadge = `Waiting for ${activePickerName}...`;
   }
@@ -1001,7 +1112,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
                 Boolean(draggingOutSlip) ||
                 Boolean(draggingBackPos)
                   ? 'bg-[#f2c17d] text-[#2b1d14] animate-rustle-flash'
-                  : stagedSlip
+                  : stagedSlip || isPickMode
                     ? 'bg-[#4e8a5b] text-[#fbf4e4]'
                     : effectiveInteract
                       ? 'bg-[#d97736] text-[#fbf4e4]'
@@ -1015,7 +1126,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
 
         <div className="flex items-center gap-2">
           {!isOpenMode && (
-            <span className="pixel-badge bg-[#fffdf7] px-2.5 py-1 font-pixel-display text-[9px] sm:text-[10px] text-[#2b1d14]">
+            <span className="border-2 border-[#2b1d14]/30 bg-[#fffdf7]/80 px-2.5 py-1 font-pixel-display text-[8px] sm:text-[9px] text-[#5c4030]">
               SHAKES: {shakeCount}
             </span>
           )}
@@ -1031,249 +1142,300 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
         </div>
       </div>
 
-      {/* Interactive See-Through Pixel Fishbowl Stage */}
-      <div
-        ref={setBowlStageNode}
-        style={{ touchAction: isOpenMode ? 'auto' : 'none' }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
-        className={`relative w-full max-w-sm ${isOpenMode ? 'h-56 sm:h-64' : 'h-64 sm:h-72'} flex items-center justify-center overflow-visible transition-colors ${
-          isDropTargetActive
-            ? 'border-2 border-dashed border-[#d97736] bg-[#f2c17d]/30'
-            : isOverBowlReturn
-              ? 'border-2 border-dashed border-[#4f7da6] bg-[#d8ecf8]/30'
-              : ''
-        } ${
-          effectiveInteract
-            ? isDraggingLocal && !draggingOutSlip
-              ? 'cursor-grabbing'
-              : 'cursor-grab'
-            : 'cursor-default'
-        }`}
-        aria-label={
-          effectiveInteract
-            ? 'Drag the fishbowl to shake and swirl the papers, or tap or drag any paper into the confirmation tray'
-            : 'See-through glass mixing fishbowl'
-        }
-      >
+      {/* Compact Shake / Pick (Hand) Tool Toggle */}
+      {effectiveInteract && (
         <div
-          style={{
-            transform:
-              isPulseShaking && (!isDraggingLocal || Boolean(draggingOutSlip)) && !activeRemote
-                ? undefined
-                : bowlTransform,
-            transition:
-              isDraggingLocal && !draggingOutSlip
-                ? 'none'
-                : activeRemote
-                  ? 'transform 70ms linear'
-                  : 'transform 240ms cubic-bezier(0.22, 1.4, 0.36, 1)',
-          }}
-          className={`relative w-[240px] h-[204px] sm:w-[272px] sm:h-[231px] ${
-            isPulseShaking && (!isDraggingLocal || Boolean(draggingOutSlip)) && !activeRemote
-              ? 'animate-bowl-shake'
-              : ''
-          }`}
+          role="group"
+          aria-label="Bowl tool mode"
+          className="inline-flex items-stretch border-2 border-[#2b1d14] shadow-[3px_3px_0_#2b1d14] bg-[#fbf4e4] mb-3"
         >
-          {/* LAYER 1: Back Glass Wall */}
-          <div className="absolute inset-0 z-10 pointer-events-none">
-            <FishbowlBackSvg />
-          </div>
+          <button
+            type="button"
+            aria-pressed={toolMode === 'shake'}
+            disabled={isConfirmingDraw}
+            onClick={() => handleSelectToolMode('shake')}
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3.5 font-pixel-display text-[9px] sm:text-[10px] cursor-pointer transition-colors border-r-2 border-[#2b1d14] disabled:opacity-50 ${
+              toolMode === 'shake'
+                ? 'bg-[#f2c17d] text-[#2b1d14]'
+                : 'bg-[#fbf4e4] text-[#7a5c46] hover:bg-[#f3e3c3]'
+            }`}
+          >
+            <PixelShakeIcon />
+            <span>Shake</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={toolMode === 'pick'}
+            disabled={!effectiveDraw || isConfirmingDraw}
+            onClick={() => handleSelectToolMode('pick')}
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3.5 font-pixel-display text-[9px] sm:text-[10px] cursor-pointer transition-colors disabled:opacity-50 ${
+              toolMode === 'pick'
+                ? 'bg-[#4e8a5b] text-[#fbf4e4]'
+                : 'bg-[#fbf4e4] text-[#7a5c46] hover:bg-[#f3e3c3]'
+            }`}
+          >
+            <PixelHandIcon />
+            <span>Pick</span>
+          </button>
+        </div>
+      )}
 
-          {/* LAYER 2: Swirling Folded Paper Slips Inside the Fishbowl */}
-          <div className="absolute inset-0 z-20 flex items-center justify-center pt-5">
-            {bowlSlipsToRender.map((s) => {
-              const isHoveredThis =
-                hoveredSlipIndex === s.id && effectiveDraw && !isConfirmingDraw && !draggingOutSlip;
-              const tx = Math.round(s.x);
-              const ty = Math.round(s.y);
-              const snappedRot = Math.round(s.angle / 15) * 15;
-              const scale = isHoveredThis ? 1.12 : 1;
+      {/* Bowl Stage + Slide-In Side Confirmation Tray */}
+      <div className="w-full flex flex-col sm:flex-row items-center justify-center gap-4 py-1">
+        {/* Interactive See-Through Pixel Fishbowl Stage */}
+        <div
+          ref={setBowlStageNode}
+          style={{ touchAction: isOpenMode ? 'auto' : 'none' }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
+          className={`relative shrink-0 w-full ${
+            isTrayVisible ? 'max-w-[290px]' : 'max-w-sm'
+          } ${isOpenMode ? 'h-56 sm:h-64' : 'h-60 sm:h-68'} flex items-center justify-center overflow-visible transition-colors ${
+            isDropTargetActive
+              ? 'border-2 border-dashed border-[#d97736] bg-[#f2c17d]/30'
+              : isOverBowlReturn
+                ? 'border-2 border-dashed border-[#4f7da6] bg-[#d8ecf8]/30'
+                : ''
+          } ${
+            effectiveInteract
+              ? isPickMode
+                ? 'cursor-pixel-hand'
+                : isDraggingLocal && !draggingOutSlip
+                  ? 'cursor-grabbing'
+                  : 'cursor-grab'
+              : 'cursor-default'
+          }`}
+          aria-label={
+            isPickMode
+              ? 'Pick mode: tap or drag any folded paper slip onto the side confirmation tray'
+              : effectiveInteract
+                ? 'Shake mode: drag the fishbowl to shake and swirl the papers'
+                : 'See-through glass mixing fishbowl'
+          }
+        >
+          <div
+            style={{
+              transform:
+                isPulseShaking && (!isDraggingLocal || Boolean(draggingOutSlip)) && !activeRemote
+                  ? undefined
+                  : bowlTransform,
+              transition:
+                isDraggingLocal && !draggingOutSlip
+                  ? 'none'
+                  : activeRemote
+                    ? 'transform 70ms linear'
+                    : 'transform 240ms cubic-bezier(0.22, 1.4, 0.36, 1)',
+            }}
+            className={`relative w-[240px] h-[204px] sm:w-[272px] sm:h-[231px] ${
+              isPulseShaking && (!isDraggingLocal || Boolean(draggingOutSlip)) && !activeRemote
+                ? 'animate-bowl-shake'
+                : ''
+            }`}
+          >
+            {/* LAYER 1: Back Glass Wall */}
+            <div className="absolute inset-0 z-10 pointer-events-none">
+              <FishbowlBackSvg />
+            </div>
 
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  data-slip="true"
-                  data-slip-index={s.id}
-                  disabled={!effectiveDraw || isConfirmingDraw}
-                  tabIndex={effectiveDraw ? 0 : -1}
-                  aria-label={
-                    effectiveDraw ? `Select paper slip ${s.id + 1} into confirmation tray` : undefined
-                  }
-                  onMouseEnter={() => {
-                    if (effectiveDraw && !isDraggingLocal && !isConfirmingDraw) {
-                      setHoveredSlipIndex(s.id);
+            {/* LAYER 2: Swirling Folded Paper Slips Inside the Fishbowl */}
+            <div className="absolute inset-0 z-20 flex items-center justify-center pt-5">
+              {bowlSlipsToRender.map((s) => {
+                const isHoveredThis =
+                  hoveredSlipIndex === s.id && isPickMode && !isConfirmingDraw && !draggingOutSlip;
+                const tx = Math.round(s.x);
+                const ty = Math.round(s.y);
+                const snappedRot = Math.round(s.angle / 15) * 15;
+                const scale = isHoveredThis ? 1.14 : 1;
+
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    data-slip="true"
+                    data-slip-index={s.id}
+                    disabled={!isPickMode || isConfirmingDraw}
+                    tabIndex={isPickMode ? 0 : -1}
+                    aria-label={
+                      isPickMode ? `Pick folded paper slip ${s.id + 1}` : undefined
                     }
-                  }}
-                  onMouseLeave={() => {
-                    setHoveredSlipIndex((prev) => (prev === s.id ? null : prev));
-                  }}
-                  onKeyDown={(e) => {
-                    if (!effectiveDraw || isConfirmingDraw) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      stageSlipById(s.id);
-                      return;
-                    }
-                    if (
-                      e.key === 'ArrowRight' ||
-                      e.key === 'ArrowDown' ||
-                      e.key === 'ArrowLeft' ||
-                      e.key === 'ArrowUp'
-                    ) {
-                      const buttons = Array.from(
-                        localBowlStageRef.current?.querySelectorAll<HTMLButtonElement>(
-                          'button[data-slip="true"]:not(:disabled)'
-                        ) ?? []
-                      );
-                      const idx = buttons.indexOf(e.currentTarget);
-                      if (idx === -1 || buttons.length === 0) return;
-                      e.preventDefault();
-                      const dir = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
-                      const nextBtn = buttons[(idx + dir + buttons.length) % buttons.length];
-                      nextBtn?.focus();
-                    }
-                  }}
-                  style={{
-                    transform: `translate3d(${tx}px, ${ty}px, 0) rotate(${snappedRot}deg) scale(${scale})`,
-                    transition: 'transform 60ms linear',
-                    zIndex: isHoveredThis ? 35 : 20 + s.id,
-                  }}
-                  className={`absolute p-0 border-0 bg-transparent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f59e0b] ${
-                    effectiveDraw
-                      ? 'cursor-pointer pointer-events-auto'
-                      : 'cursor-default pointer-events-none'
-                  }`}
-                >
-                  <PixelPaperSlip paletteIndex={s.paletteIndex} isHovered={isHoveredThis} />
-                </button>
-              );
-            })}
+                    onMouseEnter={() => {
+                      if (isPickMode && !isConfirmingDraw) {
+                        setHoveredSlipIndex(s.id);
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredSlipIndex((prev) => (prev === s.id ? null : prev));
+                    }}
+                    onKeyDown={(e) => {
+                      if (!isPickMode || isConfirmingDraw) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        stageSlipById(s.id);
+                        return;
+                      }
+                      if (
+                        e.key === 'ArrowRight' ||
+                        e.key === 'ArrowDown' ||
+                        e.key === 'ArrowLeft' ||
+                        e.key === 'ArrowUp'
+                      ) {
+                        const buttons = Array.from(
+                          localBowlStageRef.current?.querySelectorAll<HTMLButtonElement>(
+                            'button[data-slip="true"]:not(:disabled)'
+                          ) ?? []
+                        );
+                        const idx = buttons.indexOf(e.currentTarget);
+                        if (idx === -1 || buttons.length === 0) return;
+                        e.preventDefault();
+                        const dir = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+                        const nextBtn = buttons[(idx + dir + buttons.length) % buttons.length];
+                        nextBtn?.focus();
+                      }
+                    }}
+                    style={{
+                      transform: `translate3d(${tx}px, ${ty}px, 0) rotate(${snappedRot}deg) scale(${scale})`,
+                      transition: 'transform 60ms linear',
+                      zIndex: isHoveredThis ? 35 : 20 + s.id,
+                    }}
+                    className={`absolute p-0 border-0 bg-transparent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f59e0b] ${
+                      isPickMode
+                        ? 'cursor-pixel-hand pointer-events-auto'
+                        : 'cursor-default pointer-events-none'
+                    }`}
+                  >
+                    <PixelPaperSlip paletteIndex={s.paletteIndex} isHovered={isHoveredThis} />
+                  </button>
+                );
+              })}
 
-            {slipCount === 0 && (
-              <span className="font-pixel-body text-xs text-[#5c4030] pointer-events-none">
-                Bowl is empty
-              </span>
-            )}
-          </div>
+              {slipCount === 0 && (
+                <span className="font-pixel-body text-xs text-[#5c4030] pointer-events-none">
+                  Bowl is empty
+                </span>
+              )}
+            </div>
 
-          {/* LAYER 3: Front Translucent Glass Overlay & Reflections (never blocks slip clicks) */}
-          <div className="absolute inset-0 z-30 pointer-events-none">
-            <FishbowlFrontGlassSvg />
-            <div className="absolute inset-x-0 -bottom-2 flex justify-center">
-              <span className="font-pixel-display text-[9px] sm:text-[10px] bg-[#fbf4e4]/95 text-[#2b1d14] border-2 border-[#2b1d14] px-2 py-0.5 tracking-tight">
-                {stagedSlip && effectiveDraw
-                  ? `${Math.max(0, slipCount - 1)} IN BOWL • 1 IN TRAY`
-                  : `${slipCount} ${slipCount === 1 ? 'SLIP' : 'SLIPS'}`}
-              </span>
+            {/* LAYER 3: Front Translucent Glass Overlay & Reflections (never blocks slip clicks) */}
+            <div className="absolute inset-0 z-30 pointer-events-none">
+              <FishbowlFrontGlassSvg />
+              <div className="absolute inset-x-0 -bottom-2 flex justify-center">
+                <span className="font-pixel-display text-[9px] sm:text-[10px] bg-[#fbf4e4]/95 text-[#2b1d14] border-2 border-[#2b1d14] px-2 py-0.5 tracking-tight">
+                  {stagedSlip && effectiveDraw
+                    ? `${Math.max(0, slipCount - 1)} IN BOWL • 1 ON TRAY`
+                    : `${slipCount} ${slipCount === 1 ? 'SLIP' : 'SLIPS'}`}
+                </span>
+              </div>
             </div>
           </div>
         </div>
+
+        {/* Slide-In Side Confirmation Tray (revealed only when holding or staging a folded slip) */}
+        {isTrayVisible && (
+          <div
+            ref={trayRef}
+            role="region"
+            aria-label="Pick confirmation tray"
+            className={`animate-tray-slide w-full sm:w-[216px] shrink-0 transition-colors ${
+              stagedSlip
+                ? 'border-[3px] border-[#2b1d14] shadow-[4px_4px_0_#2b1d14] bg-[#f3e3c3] p-3.5'
+                : draggingOutSlip?.overTray
+                  ? 'border-2 border-dashed border-[#4e8a5b] bg-[#d9ebd6]/85 p-4'
+                  : 'border-2 border-dashed border-[#8a6a4d] bg-[#f3e3c3]/70 p-4'
+            }`}
+          >
+            {!stagedSlip ? (
+              <div className="text-center py-6 space-y-2">
+                <p className="font-pixel-display text-[9px] text-[#2b1d14] leading-relaxed">
+                  {draggingOutSlip?.overTray ? 'RELEASE TO PLACE!' : 'DROP ON TRAY'}
+                </p>
+                <p className="text-[11px] text-[#6e523d]">
+                  Stays folded &amp; unrevealed until you confirm.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-pixel-display text-[9px] text-[#2b1d14]">
+                    HOLDING SLIP
+                  </span>
+                  <span className="border border-[#2b1d14]/40 bg-[#fffdf7] px-1.5 py-0.5 font-pixel-display text-[7px] text-[#6e523d]">
+                    FOLDED
+                  </span>
+                </div>
+
+                <div className="flex flex-col items-center justify-center gap-1.5 py-3 border-2 border-dashed border-[#8a6a4d]/70 bg-[#fbf4e4]/90">
+                  <div
+                    style={{ touchAction: 'none' }}
+                    onPointerDown={handleTraySlipPointerDown}
+                    onPointerMove={handleTraySlipPointerMove}
+                    onPointerUp={handleTraySlipPointerUp}
+                    onPointerCancel={handleTraySlipPointerCancel}
+                    className={`${
+                      isConfirmingDraw ? 'animate-slip-confirm' : 'animate-tray-pop'
+                    } ${
+                      isConfirmingDraw
+                        ? 'pointer-events-none'
+                        : draggingBackPos
+                          ? 'opacity-30 cursor-grabbing'
+                          : 'cursor-pixel-hand'
+                    }`}
+                    title="Drag back to the fishbowl to put back"
+                  >
+                    <PixelPaperSlip
+                      paletteIndex={stagedSlip.paletteIndex}
+                      isHovered={!isConfirmingDraw}
+                    />
+                  </div>
+                  <p className="text-[10px] text-[#6e523d] text-center px-1">
+                    Drag back to bowl to swap
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <button
+                    ref={confirmBtnRef}
+                    type="button"
+                    disabled={isConfirmingDraw}
+                    onClick={handleConfirmStagedSlip}
+                    className="pixel-btn pixel-btn-primary w-full bg-[#4e8a5b] px-3 py-2 font-pixel-display text-[9px] sm:text-[10px] text-[#fbf4e4]"
+                  >
+                    {isConfirmingDraw ? 'Opening...' : 'Confirm / Open Slip'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isConfirmingDraw}
+                    onClick={handlePutBack}
+                    className="pixel-btn-sm min-h-[40px] w-full bg-[#fbf4e4] px-3 font-pixel-display text-[9px] text-[#2b1d14]"
+                  >
+                    Put Back
+                  </button>
+                </div>
+
+                <p className="text-[10px] text-[#7a5c46] text-center leading-tight">
+                  Enter to open • Esc puts back
+                </p>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Helper text */}
-      <p className="text-[11px] sm:text-xs text-[#5c4030] text-center mt-2 mb-1">
+      <p className="text-[11px] sm:text-xs text-[#6e523d] text-center mt-2 mb-1">
         {isOpenMode
           ? isDropTargetActive
             ? 'Release to drop your slip into the bowl!'
             : 'Slips drop straight in as each player finishes.'
-          : effectiveInteract
-            ? 'Drag the bowl to swirl, or tap / drag a slip into the tray below.'
-            : 'Watch the papers swirl live inside the bowl.'}
+          : isPickMode
+            ? stagedSlip
+              ? 'Confirm on the side tray to open, or tap another slip to swap.'
+              : 'Tap or drag any folded slip out of the bowl onto the side tray.'
+            : effectiveInteract
+              ? 'Drag the fishbowl to mix, or switch to Pick (hand) to grab a slip.'
+              : 'Watch the papers swirl live inside the bowl.'}
       </p>
-
-      {/* Manual Pick Confirmation Tray (active picker only, strictly folded/unrevealed) */}
-      {effectiveDraw && (
-        <div
-          ref={trayRef}
-          role="region"
-          aria-label="Pick confirmation tray"
-          className={`w-full mt-2.5 transition-colors ${
-            stagedSlip
-              ? 'pixel-panel p-3 sm:p-4'
-              : draggingOutSlip?.overTray
-                ? 'border-2 border-dashed border-[#4e8a5b] bg-[#d9ebd6]/75 p-3 sm:p-4'
-                : 'border-2 border-dashed border-[#8a6a4d] bg-[#f3e3c3]/55 p-3 sm:p-4'
-          }`}
-        >
-          {!stagedSlip ? (
-            <div className="text-center space-y-1">
-              <p className="font-pixel-display text-[9px] sm:text-[10px] text-[#5c4030]">
-                {draggingOutSlip?.overTray ? 'RELEASE TO PLACE SLIP!' : 'CONFIRMATION TRAY'}
-              </p>
-              <p className="text-[11px] text-[#5c4030]">
-                Tap or drag a folded slip from the bowl here to confirm before opening.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-pixel-display text-[9px] sm:text-[10px] text-[#2b1d14]">
-                  CONFIRMATION TRAY
-                </span>
-                <span className="pixel-badge bg-[#fffdf7] px-2 py-0.5 font-pixel-display text-[8px] text-[#5c4030]">
-                  FOLDED • UNREVEALED
-                </span>
-              </div>
-
-              <div className="flex flex-col items-center justify-center gap-1.5 py-2 border-2 border-dashed border-[#8a6a4d] bg-[#fbf4e4]/80">
-                <div
-                  style={{ touchAction: 'none' }}
-                  onPointerDown={handleTraySlipPointerDown}
-                  onPointerMove={handleTraySlipPointerMove}
-                  onPointerUp={handleTraySlipPointerUp}
-                  onPointerCancel={handleTraySlipPointerCancel}
-                  className={`${
-                    isConfirmingDraw ? 'animate-slip-confirm' : 'animate-tray-pop'
-                  } ${
-                    isConfirmingDraw
-                      ? 'pointer-events-none'
-                      : draggingBackPos
-                        ? 'opacity-30 cursor-grabbing'
-                        : 'cursor-grab'
-                  }`}
-                  title="Drag back to the fishbowl to swap"
-                >
-                  <PixelPaperSlip
-                    paletteIndex={stagedSlip.paletteIndex}
-                    isHovered={!isConfirmingDraw}
-                  />
-                </div>
-                <p className="text-[10px] sm:text-[11px] text-[#5c4030] text-center px-2">
-                  Drag back to bowl or tap another slip to swap
-                </p>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <button
-                  ref={confirmBtnRef}
-                  type="button"
-                  disabled={isConfirmingDraw}
-                  onClick={handleConfirmStagedSlip}
-                  className="pixel-btn flex-1 bg-[#4e8a5b] px-4 py-2.5 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
-                >
-                  {isConfirmingDraw ? 'Opening...' : 'Confirm / Open Slip'}
-                </button>
-                <button
-                  type="button"
-                  disabled={isConfirmingDraw}
-                  onClick={handlePutBack}
-                  className="pixel-btn flex-1 bg-[#fbf4e4] px-4 py-2.5 font-pixel-display text-[10px] sm:text-xs text-[#2b1d14]"
-                >
-                  Put Back in Bowl
-                </button>
-              </div>
-
-              <p className="text-[10px] text-[#5c4030] text-center">
-                Enter / Space to open • Esc to put back
-              </p>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Accessible Fallback Buttons */}
       {effectiveInteract && (
@@ -1290,7 +1452,7 @@ export const BowlVisual: React.FC<BowlVisualProps> = ({
             type="button"
             disabled={!effectiveDraw || isConfirmingDraw}
             onClick={handlePickRandomButton}
-            className="pixel-btn flex-1 bg-[#d97736] px-4 py-2.5 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
+            className="pixel-btn pixel-btn-primary flex-1 bg-[#d97736] px-4 py-2.5 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
           >
             Pick Random Paper
           </button>

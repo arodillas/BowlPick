@@ -71,7 +71,7 @@ export const DrawnSlipCard: React.FC<DrawnSlipCardProps> = ({
           type="button"
           disabled={isBusy}
           onClick={onConfirmDone}
-          className="pixel-btn mt-4 w-full bg-[#4e8a5b] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
+          className="pixel-btn pixel-btn-primary mt-4 w-full bg-[#4e8a5b] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
         >
           Done / Pass Bowl
         </button>

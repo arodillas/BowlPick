@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   Crown,
   Lock,
   LogOut,
+  Pencil,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -919,7 +921,11 @@ export function App() {
       )}
 
       {/* Header */}
-      <header className="w-full max-w-2xl flex items-center justify-between gap-2 mb-5">
+      <header
+        className={`w-full ${
+          screen === 'room' ? 'max-w-5xl' : 'max-w-2xl'
+        } flex items-center justify-between gap-2 mb-5`}
+      >
         <button
           type="button"
           onClick={() => {
@@ -935,7 +941,7 @@ export function App() {
             <h1 className="font-pixel-display text-sm sm:text-base text-[#2b1d14] tracking-tight leading-none">
               BowlPick
             </h1>
-            <p className="font-pixel-body text-[10px] sm:text-[11px] text-[#5c4030] mt-1">
+            <p className="font-pixel-body text-[10px] text-[#7a5c46] mt-1">
               Cozy pixel paper draw
             </p>
           </div>
@@ -943,11 +949,11 @@ export function App() {
 
         <div className="flex flex-wrap items-center justify-end gap-2">
           <span
-            className="pixel-badge inline-flex items-center gap-1.5 bg-[#fffdf7] px-2 py-1 font-pixel-body text-[10px] font-bold text-[#2b1d14]"
+            className="border-2 border-[#2b1d14]/30 inline-flex items-center gap-1.5 bg-[#fffdf7]/85 px-2 py-1 font-pixel-body text-[10px] font-bold text-[#5c4030]"
             aria-live="polite"
           >
             <span
-              className={`w-2.5 h-2.5 border border-[#2b1d14] ${
+              className={`w-2.5 h-2.5 border border-[#2b1d14]/60 ${
                 connectionStatus === 'connected'
                   ? 'bg-[#4e8a5b]'
                   : connectionStatus === 'reconnecting'
@@ -974,7 +980,9 @@ export function App() {
       {/* Cold-start Render Waking Banner */}
       {isWakingServer && (
         <div
-          className="w-full max-w-2xl mb-4 pixel-panel bg-[#f2c17d]/70 px-4 py-3 flex items-center gap-3"
+          className={`w-full ${
+            screen === 'room' ? 'max-w-5xl' : 'max-w-2xl'
+          } mb-4 pixel-surface-soft bg-[#f2c17d]/60 px-4 py-3 flex items-center gap-3`}
           role="status"
           aria-live="polite"
         >
@@ -985,7 +993,7 @@ export function App() {
             <p className="font-pixel-display text-[9px] sm:text-[10px] text-[#2b1d14] leading-snug">
               Waking up the bowl server<span className="pixel-dots" />
             </p>
-            <p className="font-pixel-body text-[10px] sm:text-[11px] text-[#5c4030] mt-0.5">
+            <p className="font-pixel-body text-[10px] sm:text-[11px] text-[#6e523d] mt-0.5">
               First request after idle can take ~30–50s on Render&apos;s free tier.
             </p>
           </div>
@@ -994,7 +1002,11 @@ export function App() {
 
       {/* Error Banner */}
       {error && (
-        <div className="w-full max-w-2xl mb-4 pixel-badge bg-[#f8dbd6] border-[#993226] px-4 py-3 text-xs sm:text-sm text-[#7a2319] flex items-center justify-between gap-3">
+        <div
+          className={`w-full ${
+            screen === 'room' ? 'max-w-5xl' : 'max-w-2xl'
+          } mb-4 pixel-badge bg-[#f8dbd6] border-[#993226] px-4 py-3 text-xs sm:text-sm text-[#7a2319] flex items-center justify-between gap-3`}
+        >
           <span>{error}</span>
           <button
             type="button"
@@ -1030,7 +1042,7 @@ export function App() {
                   setError(null);
                   setScreen('create');
                 }}
-                className="pixel-btn w-full bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
+                className="pixel-btn pixel-btn-primary w-full bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
               >
                 Create a Bowl (Host)
               </button>
@@ -1049,16 +1061,16 @@ export function App() {
 
           {/* Rejoin Recent Bowl Card */}
           {recentSessions.length > 0 && (
-            <section className="pixel-card p-4 sm:p-5 bg-[#f3e3c3]">
-              <h3 className="font-pixel-display text-[10px] text-[#2b1d14] flex items-center gap-2 mb-3">
+            <section className="pixel-surface-soft p-4 sm:p-5">
+              <h3 className="font-pixel-body text-[11px] font-bold uppercase tracking-wider text-[#5c4030] flex items-center gap-2 mb-3">
                 <RotateCcw className="w-3.5 h-3.5" />
-                REJOIN RECENT BOWL
+                Rejoin Recent Bowl
               </h3>
-              <ul className="space-y-2.5">
+              <ul className="space-y-2">
                 {recentSessions.map((saved) => (
                   <li
                     key={saved.roomCode}
-                    className="pixel-panel bg-[#fffdf7] px-3 py-2.5 flex items-center justify-between gap-2"
+                    className="border border-[#2b1d14]/25 bg-[#fffdf7]/90 px-3 py-2.5 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1208,7 +1220,7 @@ export function App() {
               <button
                 type="submit"
                 disabled={isBusy}
-                className="pixel-btn flex-1 bg-[#d97736] px-3 font-pixel-display text-[10px] text-[#fbf4e4]"
+                className="pixel-btn pixel-btn-primary flex-1 bg-[#d97736] px-3 font-pixel-display text-[10px] text-[#fbf4e4]"
               >
                 {isBusy ? 'Saving...' : 'Create'}
               </button>
@@ -1279,17 +1291,17 @@ export function App() {
 
       {/* ROOM */}
       {screen === 'room' && roomState && (
-        <main className="w-full max-w-2xl space-y-5">
-          {/* Room Header Card */}
-          <section className="pixel-card p-4 sm:p-5">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <main className="w-full max-w-5xl space-y-5">
+          {/* Room Metadata Bar (softened secondary strip) */}
+          <section className="pixel-strip p-3.5 sm:p-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-pixel-display text-xs sm:text-sm text-[#2b1d14] leading-snug break-words">
                     {roomState.settings.title}
                   </h2>
                   <span
-                    className={`pixel-badge px-2 py-0.5 font-pixel-display text-[8px] ${
+                    className={`border border-[#2b1d14]/60 px-2 py-0.5 font-pixel-display text-[8px] ${
                       roomState.status === 'OPEN'
                         ? 'bg-[#4e8a5b] text-[#fbf4e4]'
                         : roomState.status === 'DRAWING'
@@ -1300,15 +1312,15 @@ export function App() {
                     {roomState.status}
                   </span>
                 </div>
-                <p className="text-[11px] sm:text-xs text-[#5c4030] mt-2">
-                  You: <strong className="text-[#2b1d14]">{roomState.me.displayName}</strong>
-                  {roomState.me.isHost && ' (Host)'} •{' '}
+                <p className="text-[11px] text-[#7a5c46] mt-1.5 leading-relaxed">
+                  You: <strong className="text-[#4a3324]">{roomState.me.displayName}</strong>
+                  {roomState.me.isHost && ' (Host)'} ·{' '}
                   {roomState.settings.slipLimitMode === 'one_each'
                     ? 'One slip each'
                     : 'Unlimited slips'}{' '}
-                  • {roomState.settings.allowSelfDraw ? 'Self-draw ON' : 'Self-draw OFF'} •{' '}
+                  · {roomState.settings.allowSelfDraw ? 'Self-draw ON' : 'Self-draw OFF'} ·{' '}
                   {roomState.settings.turnTimeoutSeconds === null
-                    ? 'No Timer'
+                    ? 'No timer'
                     : `${roomState.settings.turnTimeoutSeconds}s timer`}
                 </p>
               </div>
@@ -1317,7 +1329,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => handleCopy(roomState.code, 'Room code')}
-                  className="pixel-btn-sm min-h-[40px] bg-[#f2c17d] px-3 font-pixel-display text-[9px] text-[#2b1d14]"
+                  className="pixel-btn-sm min-h-[38px] bg-[#f2c17d] px-2.5 font-pixel-display text-[9px] text-[#2b1d14]"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   {roomState.code}
@@ -1327,14 +1339,14 @@ export function App() {
                   onClick={() =>
                     handleCopy(`${window.location.origin}/room/${roomState.code}`, 'Invite link')
                   }
-                  className="pixel-btn-sm min-h-[40px] bg-[#f3e3c3] px-3 font-pixel-body text-xs font-bold text-[#2b1d14]"
+                  className="pixel-btn-sm min-h-[38px] bg-[#fffdf7] px-2.5 font-pixel-body text-[11px] font-bold text-[#2b1d14]"
                 >
                   Copy Link
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsQrModalOpen(true)}
-                  className="pixel-btn-sm min-h-[40px] bg-[#fffdf7] px-3 font-pixel-body text-xs font-bold text-[#2b1d14]"
+                  className="pixel-btn-sm min-h-[38px] bg-[#fffdf7] px-2.5 font-pixel-body text-[11px] font-bold text-[#2b1d14]"
                   aria-label="Open QR code invite modal"
                 >
                   <QrCode className="w-3.5 h-3.5" />
@@ -1345,10 +1357,10 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setConfirmingLeave(true)}
-                    className="pixel-btn-sm min-h-[40px] bg-[#f8dbd6] px-3 font-pixel-body text-xs font-bold text-[#993226]"
+                    className="pixel-btn-sm min-h-[38px] bg-[#f8dbd6] px-2.5 font-pixel-body text-[11px] font-bold text-[#993226]"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    Leave Room
+                    Leave
                   </button>
                 )}
               </div>
@@ -1406,156 +1418,325 @@ export function App() {
             })()}
           </section>
 
-          {/* OPEN STATE: Live Fishbowl + Drop Slips */}
-          {roomState.status === 'OPEN' && (
-            <>
-              <section className="pixel-card p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-pixel-display text-[10px] sm:text-xs text-[#2b1d14]">
-                    {roomState.settings.slipLimitMode === 'unlimited'
-                      ? 'Drop Paper Slips'
-                      : 'Drop Your Paper Slip'}
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {roomState.settings.slipLimitMode === 'unlimited' && (
-                      <span className="pixel-badge bg-[#e2f2df] px-2 py-0.5 font-pixel-body text-[11px] font-bold text-[#2b5234]">
-                        You dropped: {roomState.me.mySlips.length}
-                      </span>
-                    )}
-                    <span className="pixel-badge bg-[#f3e3c3] px-2 py-0.5 font-pixel-body text-[11px] font-bold text-[#2b1d14]">
-                      {roomState.totalSlipsInBowl} in bowl
-                    </span>
-                  </div>
-                </div>
+          <QrInviteModal
+            isOpen={isQrModalOpen}
+            roomCode={roomState.code}
+            inviteUrl={`${window.location.origin}/room/${roomState.code}`}
+            onCopyLink={() =>
+              handleCopy(`${window.location.origin}/room/${roomState.code}`, 'Invite link')
+            }
+            onClose={() => setIsQrModalOpen(false)}
+          />
 
-                {/* Live Fishbowl visible during OPEN so dropped slips animate straight in */}
-                <BowlVisual
-                  mode="open"
-                  slipCount={roomState.totalSlipsInBowl}
-                  canInteract={false}
-                  canDraw={false}
-                  activePickerName={null}
-                  shakeCount={0}
-                  isPulseShaking={false}
-                  shakerName={null}
-                  remoteDrag={null}
-                  soundEnabled={soundEnabled}
-                  isDropTargetActive={isOverBowlDropZone}
-                  recentDropLabel={recentDropLabel}
-                  dropZoneRef={bowlDropZoneRef}
-                  onToggleSound={() => setSoundEnabled((prev) => !prev)}
-                  onDragEmit={handleBowlDragEmit}
-                  onTriggerMix={handleMixBowl}
-                  onDraw={handleDrawSlip}
-                />
-
-                {isOneEachLocked ? (
-                  <div className="pixel-panel bg-[#e2f2df] border-[#386843] px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold text-[#2b5234]">
-                    <Check className="w-4 h-4 shrink-0" />
-                    <span>Slip dropped! You&apos;re ready — waiting for host to lock the bowl.</span>
-                  </div>
-                ) : (
-                  <form onSubmit={handleSubmitSlips} className="space-y-3">
-                    <div className={slipsSavedFlash ? 'animate-slip-drop' : ''}>
-                      <textarea
-                        rows={2}
-                        required
-                        maxLength={MAX_SLIP_TEXT_LENGTH}
-                        value={slipText}
-                        onChange={(e) => setSlipText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                            e.preventDefault();
-                            submitSlipsNow();
-                          }
-                        }}
-                        placeholder={
-                          roomState.settings.slipLimitMode === 'unlimited' &&
-                          roomState.me.mySlips.length > 0
-                            ? `Write another secret slip (max ${MAX_SLIP_TEXT_LENGTH} chars — Ctrl+Enter to drop)...`
-                            : `Write your secret slip (max ${MAX_SLIP_TEXT_LENGTH} chars — Ctrl+Enter to drop)...`
-                        }
-                        className="pixel-input w-full px-3 py-2.5 font-pixel-slip text-xl leading-snug"
-                      />
-                    </div>
-
-                    {/* Tactile drag-to-bowl handle */}
-                    {canDropSlipNow && (
-                      <div
-                        style={{ touchAction: 'none' }}
-                        onPointerDown={handleSlipDragStart}
-                        onPointerMove={handleSlipDragMove}
-                        onPointerUp={handleSlipDragEnd}
-                        onPointerCancel={handleSlipDragCancel}
-                        className="pixel-panel bg-[#fffdf7] px-3 py-2 flex items-center justify-center gap-3 cursor-grab active:cursor-grabbing select-none"
-                        title="Drag this folded paper straight up into the fishbowl!"
-                      >
-                        <div className="scale-75 -my-2">
-                          <PixelPaperSlip paletteIndex={0} isHovered={isOverBowlDropZone} />
-                        </div>
-                        <span className="font-pixel-body text-[11px] font-bold text-[#5c4030]">
-                          Drag slip into bowl above
+          {/* Responsive Two-Column Desktop Layout: Dominant Stage + Compact Sidebar */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+            {/* LEFT PRIMARY STAGE */}
+            <div className="lg:col-span-8 space-y-5">
+              {/* OPEN STATE: Live Fishbowl + Drop Slips */}
+              {roomState.status === 'OPEN' && (
+                <section className="pixel-card p-5 sm:p-6 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-pixel-display text-[10px] sm:text-xs text-[#2b1d14]">
+                      {roomState.settings.slipLimitMode === 'unlimited'
+                        ? 'Drop Paper Slips'
+                        : 'Drop Your Paper Slip'}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {roomState.settings.slipLimitMode === 'unlimited' && (
+                        <span className="border border-[#386843]/50 bg-[#e2f2df] px-2 py-0.5 font-pixel-body text-[10px] font-bold text-[#2b5234]">
+                          You dropped: {roomState.me.mySlips.length}
                         </span>
-                      </div>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={!canDropSlipNow}
-                      className="pixel-btn w-full bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
-                    >
-                      {roomState.settings.slipLimitMode === 'unlimited' &&
-                      roomState.me.mySlips.length > 0
-                        ? 'Drop Another Slip'
-                        : 'Drop Into Bowl'}
-                    </button>
-                  </form>
-                )}
-              </section>
-
-              {/* Host Lock & Timer Controls */}
-              {roomState.me.isHost && (
-                <section className="pixel-panel bg-[#f2c17d]/55 p-4 sm:p-5 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <h3 className="font-pixel-display text-[10px] text-[#2b1d14]">
-                        HOST CONTROLS
-                      </h3>
-                      <p className="text-xs text-[#5c4030] mt-1">
-                        {roomState.canStartDrawing
-                          ? 'Everyone is ready! Lock the bowl to start.'
-                          : roomState.startBlockedReason}
-                      </p>
+                      )}
+                      <span className="border border-[#2b1d14]/25 bg-[#f3e3c3] px-2 py-0.5 font-pixel-body text-[10px] font-bold text-[#5c4030]">
+                        {roomState.totalSlipsInBowl} in bowl
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      disabled={!roomState.canStartDrawing || isBusy}
-                      onClick={() => {
-                        setError(null);
+                  </div>
+
+                  {/* Live Fishbowl visible during OPEN so dropped slips animate straight in */}
+                  <BowlVisual
+                    mode="open"
+                    slipCount={roomState.totalSlipsInBowl}
+                    canInteract={false}
+                    canDraw={false}
+                    activePickerName={null}
+                    shakeCount={0}
+                    isPulseShaking={false}
+                    shakerName={null}
+                    remoteDrag={null}
+                    soundEnabled={soundEnabled}
+                    isDropTargetActive={isOverBowlDropZone}
+                    recentDropLabel={recentDropLabel}
+                    dropZoneRef={bowlDropZoneRef}
+                    onToggleSound={() => setSoundEnabled((prev) => !prev)}
+                    onDragEmit={handleBowlDragEmit}
+                    onTriggerMix={handleMixBowl}
+                    onDraw={handleDrawSlip}
+                  />
+
+                  {isOneEachLocked ? (
+                    <div className="border-2 border-[#386843]/60 bg-[#e2f2df] px-4 py-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold text-[#2b5234]">
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>Slip dropped! You&apos;re ready — waiting for host to lock the bowl.</span>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSubmitSlips} className="space-y-3">
+                      <div className={slipsSavedFlash ? 'animate-slip-drop' : ''}>
+                        <textarea
+                          rows={2}
+                          required
+                          maxLength={MAX_SLIP_TEXT_LENGTH}
+                          value={slipText}
+                          onChange={(e) => setSlipText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                              e.preventDefault();
+                              submitSlipsNow();
+                            }
+                          }}
+                          placeholder={
+                            roomState.settings.slipLimitMode === 'unlimited' &&
+                            roomState.me.mySlips.length > 0
+                              ? `Write another secret slip (max ${MAX_SLIP_TEXT_LENGTH} chars — Ctrl+Enter to drop)...`
+                              : `Write your secret slip (max ${MAX_SLIP_TEXT_LENGTH} chars — Ctrl+Enter to drop)...`
+                          }
+                          className="pixel-input w-full px-3 py-2.5 font-pixel-slip text-xl leading-snug"
+                        />
+                      </div>
+
+                      {/* Tactile drag-to-bowl handle */}
+                      {canDropSlipNow && (
+                        <div
+                          style={{ touchAction: 'none' }}
+                          onPointerDown={handleSlipDragStart}
+                          onPointerMove={handleSlipDragMove}
+                          onPointerUp={handleSlipDragEnd}
+                          onPointerCancel={handleSlipDragCancel}
+                          className="border-2 border-dashed border-[#8a6a4d]/70 bg-[#fffdf7] px-3 py-2 flex items-center justify-center gap-3 cursor-grab active:cursor-grabbing select-none"
+                          title="Drag this folded paper straight up into the fishbowl!"
+                        >
+                          <div className="scale-75 -my-2">
+                            <PixelPaperSlip paletteIndex={0} isHovered={isOverBowlDropZone} />
+                          </div>
+                          <span className="font-pixel-body text-[11px] font-bold text-[#6e523d]">
+                            Drag slip into bowl above
+                          </span>
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={!canDropSlipNow}
+                        className="pixel-btn pixel-btn-primary w-full bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] sm:text-xs text-[#fbf4e4]"
+                      >
+                        {roomState.settings.slipLimitMode === 'unlimited' &&
+                        roomState.me.mySlips.length > 0
+                          ? 'Drop Another Slip'
+                          : 'Drop Into Bowl'}
+                      </button>
+                    </form>
+                  )}
+                </section>
+              )}
+
+              {/* DRAWING STATE */}
+              {roomState.status === 'DRAWING' && (
+                <section className="pixel-card p-5 sm:p-6 space-y-4">
+                  {/* Recessed Turn Banner */}
+                  <div className="pixel-strip flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      {isMyTurn ? (
+                        <p className="font-pixel-display text-[10px] sm:text-xs text-[#b35920] flex items-center gap-1.5 leading-snug">
+                          <Sparkles className="w-4 h-4 shrink-0" />
+                          YOUR TURN!
+                        </p>
+                      ) : (
+                        <p className="text-xs sm:text-sm font-bold text-[#2b1d14]">
+                          Waiting for{' '}
+                          <span className="text-[#355a7c]">{activePicker?.displayName}</span> to pick...
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {roomState.settings.turnTimeoutSeconds === null ? (
+                        <span className="border border-[#2b1d14]/25 px-2 py-0.5 font-pixel-display text-[8px] bg-[#fffdf7]/80 text-[#7a5c46]">
+                          NO LIMIT
+                        </span>
+                      ) : (
+                        secondsLeft !== null && (
+                          <span
+                            className={`pixel-badge px-2.5 py-1 font-pixel-display text-[10px] ${
+                              secondsLeft <= 10
+                                ? 'bg-[#c44536] text-[#fbf4e4]'
+                                : 'bg-[#fffdf7] text-[#2b1d14]'
+                            }`}
+                          >
+                            {secondsLeft}s
+                          </span>
+                        )
+                      )}
+                      {roomState.me.isHost && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            socket.emit(
+                              'skip_turn',
+                              {
+                                roomCode: roomState.code,
+                                hostToken: credentials?.hostToken ?? '',
+                              },
+                              (res) => {
+                                if (!res.ok && res.error) setError(res.error);
+                              }
+                            );
+                          }}
+                          className="pixel-btn-sm min-h-[36px] bg-[#fbf4e4] px-2.5 text-xs font-bold text-[#2b1d14]"
+                          title="Skip AFK player"
+                        >
+                          <SkipForward className="w-3.5 h-3.5" />
+                          Skip
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Transparent Pixel Fishbowl + Shake/Pick Toggle + Side Confirmation Tray */}
+                  <BowlVisual
+                    slipCount={roomState.remainingSlipsInBowl}
+                    canInteract={isMyTurn && roomState.me.myDrawnSlip === null}
+                    canDraw={isMyTurn && roomState.me.myDrawnSlip === null}
+                    activePickerName={activePicker?.displayName ?? null}
+                    shakeCount={shakeCount}
+                    isPulseShaking={isPulseShaking}
+                    shakerName={shakerName}
+                    remoteDrag={remoteDrag}
+                    soundEnabled={soundEnabled}
+                    onToggleSound={() => setSoundEnabled((prev) => !prev)}
+                    onDragEmit={handleBowlDragEmit}
+                    onTriggerMix={handleMixBowl}
+                    onDraw={handleDrawSlip}
+                  />
+
+                  {/* Drawn Slip Reveal */}
+                  {roomState.me.myDrawnSlip && (
+                    <DrawnSlipCard
+                      text={roomState.me.myDrawnSlip.text}
+                      showConfirmButton={isMyTurn}
+                      onConfirmDone={() => {
                         socket.emit(
-                          'lock_bowl',
+                          'pass_bowl',
                           {
                             roomCode: roomState.code,
-                            hostToken: credentials?.hostToken ?? '',
+                            playerToken: credentials?.playerToken ?? '',
                           },
                           (res) => {
                             if (!res.ok && res.error) setError(res.error);
                           }
                         );
                       }}
-                      className="pixel-btn shrink-0 bg-[#4f7da6] px-4 py-3 font-pixel-display text-[10px] text-[#fbf4e4]"
-                    >
-                      <Lock className="w-4 h-4" />
-                      Lock &amp; Start
-                    </button>
+                    />
+                  )}
+                </section>
+              )}
+
+              {/* COMPLETED STATE */}
+              {roomState.status === 'COMPLETED' && (
+                <section className="pixel-card p-6 sm:p-8 space-y-5">
+                  <div className="text-center">
+                    <span className="pixel-badge inline-block bg-[#4e8a5b] px-3 py-1 font-pixel-display text-[10px] text-[#fbf4e4] mb-3">
+                      ROUND COMPLETE
+                    </span>
+                    <h3 className="font-pixel-display text-sm sm:text-base text-[#2b1d14]">
+                      All Papers Drawn!
+                    </h3>
+                    <p className="text-xs sm:text-sm text-[#6e523d] mt-2">
+                      Everyone has picked their secret slip.
+                    </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t-2 border-[#2b1d14]/20">
+                  {roomState.me.myDrawnSlip && (
+                    <DrawnSlipCard text={roomState.me.myDrawnSlip.text} />
+                  )}
+
+                  {roomState.me.isHost && (
+                    <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          socket.emit(
+                            'start_new_round',
+                            {
+                              roomCode: roomState.code,
+                              hostToken: credentials?.hostToken ?? '',
+                            },
+                            (res) => {
+                              if (!res.ok && res.error) setError(res.error);
+                            }
+                          );
+                        }}
+                        className="pixel-btn pixel-btn-primary flex-1 bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] text-[#fbf4e4]"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        New Round
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCloseRoom}
+                        className="pixel-btn bg-[#c44536] px-4 py-3 font-pixel-display text-[10px] text-[#fbf4e4]"
+                      >
+                        <XCircle className="w-4 h-4" />
+                        Close Room
+                      </button>
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+
+            {/* RIGHT COMPACT SIDEBAR: Host Controls + Players */}
+            <aside className="lg:col-span-4 space-y-4">
+              {roomState.status === 'OPEN' && roomState.me.isHost && (
+                <section className="pixel-surface-soft bg-[#f2c17d]/50 p-4 space-y-3">
+                  <div>
+                    <h3 className="font-pixel-body text-[11px] font-bold uppercase tracking-wider text-[#2b1d14]">
+                      Host Controls
+                    </h3>
+                    <p className="text-[11px] text-[#6e523d] mt-1 leading-relaxed">
+                      {roomState.canStartDrawing
+                        ? 'Everyone is ready! Lock the bowl to start drawing.'
+                        : roomState.startBlockedReason}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!roomState.canStartDrawing || isBusy}
+                    onClick={() => {
+                      setError(null);
+                      socket.emit(
+                        'lock_bowl',
+                        {
+                          roomCode: roomState.code,
+                          hostToken: credentials?.hostToken ?? '',
+                        },
+                        (res) => {
+                          if (!res.ok && res.error) setError(res.error);
+                        }
+                      );
+                    }}
+                    className="pixel-btn pixel-btn-primary w-full bg-[#4f7da6] px-4 py-2.5 font-pixel-display text-[10px] text-[#fbf4e4]"
+                  >
+                    <Lock className="w-4 h-4" />
+                    Lock &amp; Start
+                  </button>
+
+                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[#2b1d14]/15">
                     <label
                       htmlFor="lobby-turn-timer"
-                      className="font-pixel-display text-[9px] text-[#2b1d14]"
+                      className="font-pixel-body text-[10px] font-bold uppercase text-[#5c4030]"
                     >
-                      TURN TIMER:
+                      Turn Timer
                     </label>
                     <select
                       id="lobby-turn-timer"
@@ -1565,7 +1746,7 @@ export function App() {
                           : String(roomState.settings.turnTimeoutSeconds)
                       }
                       onChange={(e) => handleUpdateTurnTimer(e.target.value)}
-                      className="pixel-input px-2.5 py-1.5 text-xs min-h-[38px]"
+                      className="pixel-input px-2 py-1 text-xs min-h-[36px]"
                     >
                       {TURN_TIMER_OPTIONS.map((opt) => (
                         <option
@@ -1579,292 +1760,150 @@ export function App() {
                   </div>
                 </section>
               )}
-            </>
-          )}
 
-          {/* DRAWING STATE */}
-          {roomState.status === 'DRAWING' && (
-            <section className="pixel-card p-4 sm:p-6 space-y-4">
-              {/* Turn Banner */}
-              <div className="pixel-panel flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
-                <div className="min-w-0">
-                  {isMyTurn ? (
-                    <p className="font-pixel-display text-[10px] sm:text-xs text-[#b35920] flex items-center gap-1.5 leading-snug">
-                      <Sparkles className="w-4 h-4 shrink-0" />
-                      YOUR TURN!
-                    </p>
-                  ) : (
-                    <p className="text-xs sm:text-sm font-bold text-[#2b1d14]">
-                      Waiting for{' '}
-                      <span className="text-[#355a7c]">{activePicker?.displayName}</span> to pick...
-                    </p>
-                  )}
-                </div>
+              {/* PARTICIPANTS LIST */}
+              <section className="pixel-surface-soft p-4">
+                <h3 className="font-pixel-body text-[11px] font-bold uppercase tracking-wider text-[#5c4030] flex items-center gap-2 mb-3">
+                  <Users className="w-4 h-4 text-[#6e523d]" />
+                  Players ({roomState.participants.length})
+                </h3>
 
-                <div className="flex items-center gap-2">
-                  {roomState.settings.turnTimeoutSeconds === null ? (
-                    <span className="pixel-badge px-2.5 py-1 font-pixel-display text-[8px] sm:text-[9px] bg-[#fffdf7] text-[#5c4030]">
-                      TURN: NO LIMIT
-                    </span>
-                  ) : (
-                    secondsLeft !== null && (
-                      <span
-                        className={`pixel-badge px-2.5 py-1 font-pixel-display text-[10px] ${
-                          secondsLeft <= 10
-                            ? 'bg-[#c44536] text-[#fbf4e4]'
-                            : 'bg-[#fffdf7] text-[#2b1d14]'
+                <ul className="space-y-2">
+                  {roomState.participants.map((p) => {
+                    const isActive = roomState.activePickerId === p.id;
+                    return (
+                      <li
+                        key={p.id}
+                        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border ${
+                          p.hasLeft
+                            ? 'border-[#2b1d14]/15 bg-[#e6dfd1]/75 opacity-70'
+                            : isActive
+                              ? 'border-[#b35920]/70 bg-[#f2c17d]/60'
+                              : 'border-[#2b1d14]/20 bg-[#fbf4e4]/85'
                         }`}
                       >
-                        {secondsLeft}s
-                      </span>
-                    )
-                  )}
-                  {roomState.me.isHost && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        socket.emit(
-                          'skip_turn',
-                          {
-                            roomCode: roomState.code,
-                            hostToken: credentials?.hostToken ?? '',
-                          },
-                          (res) => {
-                            if (!res.ok && res.error) setError(res.error);
-                          }
-                        );
-                      }}
-                      className="pixel-btn-sm min-h-[40px] bg-[#fbf4e4] px-2.5 text-xs font-bold text-[#2b1d14]"
-                      title="Skip AFK player"
-                    >
-                      <SkipForward className="w-3.5 h-3.5" />
-                      Skip
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Transparent Pixel Fishbowl */}
-              <BowlVisual
-                slipCount={roomState.remainingSlipsInBowl}
-                canInteract={isMyTurn && roomState.me.myDrawnSlip === null}
-                canDraw={isMyTurn && roomState.me.myDrawnSlip === null}
-                activePickerName={activePicker?.displayName ?? null}
-                shakeCount={shakeCount}
-                isPulseShaking={isPulseShaking}
-                shakerName={shakerName}
-                remoteDrag={remoteDrag}
-                soundEnabled={soundEnabled}
-                onToggleSound={() => setSoundEnabled((prev) => !prev)}
-                onDragEmit={handleBowlDragEmit}
-                onTriggerMix={handleMixBowl}
-                onDraw={handleDrawSlip}
-              />
-
-              {/* Drawn Slip Reveal */}
-              {roomState.me.myDrawnSlip && (
-                <DrawnSlipCard
-                  text={roomState.me.myDrawnSlip.text}
-                  showConfirmButton={isMyTurn}
-                  onConfirmDone={() => {
-                    socket.emit(
-                      'pass_bowl',
-                      {
-                        roomCode: roomState.code,
-                        playerToken: credentials?.playerToken ?? '',
-                      },
-                      (res) => {
-                        if (!res.ok && res.error) setError(res.error);
-                      }
-                    );
-                  }}
-                />
-              )}
-            </section>
-          )}
-
-          {/* COMPLETED STATE */}
-          {roomState.status === 'COMPLETED' && (
-            <section className="pixel-card p-5 sm:p-6 space-y-5">
-              <div className="text-center">
-                <span className="pixel-badge inline-block bg-[#4e8a5b] px-3 py-1 font-pixel-display text-[10px] text-[#fbf4e4] mb-3">
-                  ROUND COMPLETE
-                </span>
-                <h3 className="font-pixel-display text-sm sm:text-base text-[#2b1d14]">
-                  All Papers Drawn!
-                </h3>
-                <p className="text-xs sm:text-sm text-[#5c4030] mt-2">
-                  Everyone has picked their secret slip.
-                </p>
-              </div>
-
-              {roomState.me.myDrawnSlip && (
-                <DrawnSlipCard text={roomState.me.myDrawnSlip.text} />
-              )}
-
-              {roomState.me.isHost && (
-                <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      socket.emit(
-                        'start_new_round',
-                        {
-                          roomCode: roomState.code,
-                          hostToken: credentials?.hostToken ?? '',
-                        },
-                        (res) => {
-                          if (!res.ok && res.error) setError(res.error);
-                        }
-                      );
-                    }}
-                    className="pixel-btn flex-1 bg-[#d97736] px-4 py-3 font-pixel-display text-[10px] text-[#fbf4e4]"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                    New Round
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCloseRoom}
-                    className="pixel-btn bg-[#c44536] px-4 py-3 font-pixel-display text-[10px] text-[#fbf4e4]"
-                  >
-                    <XCircle className="w-4 h-4" />
-                    Close Room
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* PARTICIPANTS LIST */}
-          <QrInviteModal
-            isOpen={isQrModalOpen}
-            roomCode={roomState.code}
-            inviteUrl={`${window.location.origin}/room/${roomState.code}`}
-            onCopyLink={() =>
-              handleCopy(`${window.location.origin}/room/${roomState.code}`, 'Invite link')
-            }
-            onClose={() => setIsQrModalOpen(false)}
-          />
-          <section className="pixel-card p-4 sm:p-5">
-            <h3 className="font-pixel-display text-[10px] sm:text-xs text-[#2b1d14] flex items-center gap-2 mb-3">
-              <Users className="w-4 h-4" />
-              Players ({roomState.participants.length})
-            </h3>
-
-            <ul className="space-y-2">
-              {roomState.participants.map((p) => {
-                const isActive = roomState.activePickerId === p.id;
-                return (
-                  <li
-                    key={p.id}
-                    className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 border-2 border-[#2b1d14] ${
-                      p.hasLeft
-                        ? 'bg-[#e6dfd1] opacity-70'
-                        : isActive
-                          ? 'bg-[#f2c17d]/70'
-                          : 'bg-[#fffdf7]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`h-3 w-3 shrink-0 border-2 border-[#2b1d14] ${
-                          p.hasLeft
-                            ? 'bg-[#993226]'
-                            : p.isConnected
-                              ? 'bg-[#4e8a5b]'
-                              : 'bg-[#cfc3ad]'
-                        }`}
-                        title={p.hasLeft ? 'Left' : p.isConnected ? 'Online' : 'Disconnected'}
-                      />
-                      <span className="text-xs sm:text-sm font-bold text-[#2b1d14] truncate">
-                        {p.displayName}
-                      </span>
-                      {p.isHost && (
-                        <Crown className="w-4 h-4 shrink-0 text-[#b35920]" aria-label="Host" />
-                      )}
-                      {isActive && (
-                        <span className="pixel-badge bg-[#d97736] px-1.5 py-0.5 font-pixel-display text-[8px] text-[#fbf4e4]">
-                          BOWL
-                        </span>
-                      )}
-                      {p.hasLeft && (
-                        <span className="border border-[#2b1d14] bg-[#f8dbd6] px-1.5 py-0.5 font-pixel-display text-[8px] text-[#993226]">
-                          LEFT
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {roomState.status === 'OPEN' && (
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-bold ${
-                            p.hasSubmittedAll ? 'text-[#386843]' : 'text-[#5c4030]'
-                          }`}
-                        >
-                          {p.hasSubmittedAll ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" />
-                              {roomState.settings.slipLimitMode === 'unlimited'
-                                ? `${p.slipsSubmittedCount} ${p.slipsSubmittedCount === 1 ? 'slip' : 'slips'}`
-                                : 'Ready'}
-                            </>
-                          ) : (
-                            'Writing...'
-                          )}
-                        </span>
-                      )}
-
-                      {roomState.status !== 'OPEN' && (
-                        <span
-                          className={`text-[11px] font-bold ${
-                            p.hasLeft
-                              ? 'text-[#993226]'
-                              : p.hasDrawn
-                                ? 'text-[#386843]'
-                                : 'text-[#5c4030]'
-                          }`}
-                        >
-                          {p.hasLeft ? 'Left' : p.hasDrawn ? 'Picked' : 'Waiting'}
-                        </span>
-                      )}
-
-                      {roomState.status === 'OPEN' &&
-                        roomState.me.isHost &&
-                        p.id !== roomState.me.playerId && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setError(null);
-                              socket.emit(
-                                'kick_participant',
-                                {
-                                  roomCode: roomState.code,
-                                  hostToken: credentials?.hostToken ?? '',
-                                  targetPlayerId: p.id,
-                                },
-                                (res) => {
-                                  if (!res.ok) {
-                                    setError(res.error ?? 'Could not kick participant.');
-                                    return;
-                                  }
-                                  showToast(`Removed ${p.displayName}!`);
-                                }
-                              );
-                            }}
-                            className="pixel-btn-sm min-h-[36px] bg-[#f8dbd6] px-2.5 text-[11px] font-bold text-[#993226]"
-                            title={`Remove ${p.displayName}`}
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`h-2.5 w-2.5 shrink-0 border border-[#2b1d14]/70 ${
+                              p.hasLeft
+                                ? 'bg-[#993226]'
+                                : p.isConnected
+                                  ? 'bg-[#4e8a5b]'
+                                  : 'bg-[#cfc3ad]'
+                            }`}
+                            title={p.hasLeft ? 'Left' : p.isConnected ? 'Online' : 'Disconnected'}
+                          />
+                          <span
+                            className={`text-xs font-bold truncate ${
+                              isActive ? 'text-[#2b1d14]' : 'text-[#422e20]'
+                            }`}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Kick
-                          </button>
-                        )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
+                            {p.displayName}
+                          </span>
+                          {p.isHost && (
+                            <Crown className="w-3.5 h-3.5 shrink-0 text-[#b35920]" aria-label="Host" />
+                          )}
+                          {isActive && (
+                            <span className="border border-[#2b1d14]/60 bg-[#d97736] px-1.5 py-0.5 font-pixel-display text-[7px] text-[#fbf4e4]">
+                              BOWL
+                            </span>
+                          )}
+                          {p.hasLeft && (
+                            <span className="border border-[#993226]/40 bg-[#f8dbd6] px-1 py-0.5 font-pixel-display text-[7px] text-[#993226]">
+                              LEFT
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {roomState.status === 'OPEN' && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold ${
+                                p.hasSubmittedAll
+                                  ? 'bg-[#e2f2df] border border-[#386843]/40 text-[#2b5234]'
+                                  : 'text-[#7a5c46]'
+                              }`}
+                            >
+                              {p.hasSubmittedAll ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  {roomState.settings.slipLimitMode === 'unlimited'
+                                    ? `${p.slipsSubmittedCount} ${p.slipsSubmittedCount === 1 ? 'slip' : 'slips'}`
+                                    : 'Ready'}
+                                </>
+                              ) : (
+                                <>
+                                  <Pencil className="w-3 h-3" />
+                                  Writing
+                                </>
+                              )}
+                            </span>
+                          )}
+
+                          {roomState.status !== 'OPEN' && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold ${
+                                p.hasLeft
+                                  ? 'text-[#993226]'
+                                  : p.hasDrawn
+                                    ? 'bg-[#e2f2df] border border-[#386843]/40 text-[#2b5234]'
+                                    : 'text-[#7a5c46]'
+                              }`}
+                            >
+                              {p.hasLeft ? (
+                                'Left'
+                              ) : p.hasDrawn ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  Picked
+                                </>
+                              ) : (
+                                <>
+                                  <Clock className="w-3 h-3" />
+                                  Waiting
+                                </>
+                              )}
+                            </span>
+                          )}
+
+                          {roomState.status === 'OPEN' &&
+                            roomState.me.isHost &&
+                            p.id !== roomState.me.playerId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setError(null);
+                                  socket.emit(
+                                    'kick_participant',
+                                    {
+                                      roomCode: roomState.code,
+                                      hostToken: credentials?.hostToken ?? '',
+                                      targetPlayerId: p.id,
+                                    },
+                                    (res) => {
+                                      if (!res.ok) {
+                                        setError(res.error ?? 'Could not kick participant.');
+                                        return;
+                                      }
+                                      showToast(`Removed ${p.displayName}!`);
+                                    }
+                                  );
+                                }}
+                                className="pixel-btn-sm min-h-[30px] bg-[#f8dbd6] px-2 text-[10px] font-bold text-[#993226]"
+                                title={`Remove ${p.displayName}`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Kick
+                              </button>
+                            )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            </aside>
+          </div>
         </main>
       )}
     </div>
